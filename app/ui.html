@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'">
+<title>Browsia</title>
+<style>
+  :root { --fundo:#15181c; --painel:#1e2227; --aba:#262b31; --texto:#e8ebee; --suave:#9aa3ad; --lima:#bef23c; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:84px; overflow:hidden; background:var(--fundo); color:var(--texto); font:13px Roboto, "Segoe UI", Arial, sans-serif; user-select:none; }
+  #abas { display:flex; align-items:flex-end; gap:4px; height:38px; padding:6px 8px 0; }
+  .aba { display:flex; align-items:center; gap:6px; min-width:60px; max-width:220px; flex:1 1 220px; height:32px; padding:0 8px 0 12px; border-radius:10px 10px 0 0; background:transparent; color:var(--suave); cursor:default; }
+  .aba:hover { background:#1b1f24; }
+  .aba.ativa { background:var(--painel); color:var(--texto); }
+  .aba .t { flex:1; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  .aba .x { width:20px; height:20px; border:0; border-radius:6px; background:transparent; color:inherit; font-size:14px; line-height:20px; padding:0; }
+  .aba .x:hover { background:#3a4048; }
+  .aba.carregando .t::before { content:"● "; color:var(--lima); }
+  #mais { width:28px; height:28px; margin-bottom:2px; border:0; border-radius:8px; background:transparent; color:var(--suave); font-size:18px; }
+  #mais:hover { background:#262b31; color:var(--texto); }
+  #nav { display:flex; align-items:center; gap:6px; height:46px; padding:0 8px; background:var(--painel); }
+  #nav button { width:32px; height:32px; border:0; border-radius:10px; background:transparent; color:var(--texto); font-size:16px; }
+  #nav button:hover:not(:disabled) { background:#2f353c; }
+  #nav button:disabled { color:#555c65; }
+  #endereco { flex:1; height:32px; border:1px solid transparent; border-radius:16px; padding:0 14px; background:#121519; color:var(--texto); font:inherit; outline:none; }
+  #endereco:focus { border-color:var(--lima); }
+  #aviso { position:fixed; right:100px; top:46px; padding:4px 10px; border-radius:8px; background:var(--lima); color:#111; font-weight:600; display:none; }
+  .marca { color:var(--lima); font-weight:700; letter-spacing:.5px; padding:0 4px; font-family:"Archivo Narrow", "Arial Narrow", sans-serif; }
+</style>
+</head>
+<body>
+  <div id="abas"><button id="mais" title="Nova aba (Ctrl+T)">+</button></div>
+  <div id="nav">
+    <button id="voltar" title="Voltar (Alt+←)">←</button>
+    <button id="avancar" title="Avançar (Alt+→)">→</button>
+    <button id="recarregar" title="Recarregar (F5)">⟳</button>
+    <input id="endereco" spellcheck="false" placeholder="Pesquise ou digite um endereço">
+    <button id="downloads" title="Pasta de downloads">⬇</button>
+    <button id="claude" title="Registrar o Browsia no Claude Desktop">✦</button>
+    <span class="marca">BROWSIA</span>
+  </div>
+  <div id="aviso"></div>
+  <script src="ui.js"></script>
+</body>
+</html>

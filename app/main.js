@@ -1,0 +1,303 @@
+// Browsia — janela do navegador (Electron). Cada aba é um WebContentsView com o
+// perfil persistente "persist:browsia". A porta de depuração local (127.0.0.1) é o
+// que o servidor MCP (server/index.js) usa para controlar as abas.
+//
+// Modos:
+//   Browsia.exe                 abre a janela
+//   Browsia.exe --mcp           servidor MCP por stdio (abre a janela se precisar)
+//   Browsia.exe --instalar-claude   grava a entrada no claude_desktop_config.json
+
+import { app, BrowserWindow, WebContentsView, ipcMain, session, shell, Menu, dialog } from 'electron';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const aqui = path.dirname(fileURLToPath(import.meta.url));
+const PORTA = Number(process.env.BROWSIA_PORTA || 9333);
+const PARTICAO = 'persist:browsia';
+const BARRA = 84; // altura da barra (abas + endereço), em px
+const INICIO = 'https://www.google.com/';
+
+if (process.env.BROWSIA_PERFIL) app.setPath('userData', process.env.BROWSIA_PERFIL);
+
+// User agent de Chrome comum, sem "Electron" e sem o nome do app.
+const versaoChrome = process.versions.chrome;
+const plataformaUA = process.platform === 'win32' ? 'Windows NT 10.0; Win64; x64' : process.platform === 'darwin' ? 'Macintosh; Intel Mac OS X 10_15_7' : 'X11; Linux x86_64';
+const UA = `Mozilla/5.0 (${plataformaUA}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${versaoChrome.split('.')[0]}.0.0.0 Safari/537.36`;
+app.userAgentFallback = UA;
+
+const modoMcp = process.argv.includes('--mcp');
+const modoInstalar = process.argv.includes('--instalar-claude');
+
+// ------------------------------------------------------------------ instalar no Claude Desktop
+function configClaude() {
+  const base = process.platform === 'win32' ? process.env.APPDATA : process.platform === 'darwin' ? path.join(app.getPath('home'), 'Library', 'Application Support') : path.join(app.getPath('home'), '.config');
+  return path.join(base, 'Claude', 'claude_desktop_config.json');
+}
+
+function instalarNoClaude() {
+  const arq = configClaude();
+  let cfg = {};
+  if (fs.existsSync(arq)) {
+    const txt = fs.readFileSync(arq, 'utf8');
+    cfg = txt.trim() ? JSON.parse(txt) : {};
+    fs.copyFileSync(arq, arq + '.antes-do-browsia.bak');
+  }
+  cfg.mcpServers = cfg.mcpServers || {};
+  // Empacotado: o próprio Browsia.exe roda o servidor como Node (ELECTRON_RUN_AS_NODE),
+  // que tem stdio confiável no Windows. Em desenvolvimento: electron . --mcp
+  cfg.mcpServers.browsia = app.isPackaged
+    ? {
+        command: process.execPath,
+        args: [path.join(process.resourcesPath, 'app.asar', 'server', 'index.js')],
+        env: { ELECTRON_RUN_AS_NODE: '1', BROWSIA_APP: '1' },
+      }
+    : { command: process.execPath, args: [app.getAppPath(), '--mcp'] };
+  fs.mkdirSync(path.dirname(arq), { recursive: true });
+  fs.writeFileSync(arq, JSON.stringify(cfg, null, 2));
+  return arq;
+}
+
+if (modoInstalar) {
+  try {
+    const arq = instalarNoClaude();
+    console.log(`Browsia registrado em ${arq}. Reinicie o Claude Desktop.`);
+    app.exit(0);
+  } catch (e) {
+    console.error(String(e));
+    app.exit(1);
+  }
+} else if (modoMcp) {
+  // Servidor MCP neste processo, sem janela. A janela é outra instância do app.
+  process.env.BROWSIA_APP = '1';
+  process.env.BROWSIA_EXE = process.execPath;
+  const semSandbox = process.env.BROWSIA_SEM_SANDBOX === '1' ? ['--no-sandbox'] : []; // só para testes em container (root)
+  process.env.BROWSIA_EXE_ARGS = JSON.stringify([...semSandbox, ...(app.isPackaged ? [] : [app.getAppPath()])]);
+  process.env.PORTA = process.env.PORTA || String(PORTA);
+  app.on('window-all-closed', () => {}); // nada a fechar
+  app.whenReady().then(() => import(pathToFileURL(path.join(aqui, '..', 'server', 'index.js')).href));
+  process.stdin.on('end', () => app.exit(0));
+} else {
+  iniciarJanela();
+}
+
+// ------------------------------------------------------------------ janela
+function iniciarJanela() {
+  app.commandLine.appendSwitch('remote-debugging-port', String(PORTA));
+  app.commandLine.appendSwitch('remote-debugging-address', '127.0.0.1');
+
+  if (!app.requestSingleInstanceLock()) {
+    app.exit(0);
+    return;
+  }
+
+  let win = null;
+  const abas = []; // { id, view }
+  let ativa = null;
+  let proximoId = 1;
+  const pastaDownloads = process.env.BROWSIA_DOWNLOADS || path.join(app.getPath('downloads'), 'Browsia');
+  const logDownloads = () => path.join(app.getPath('userData'), 'downloads.json');
+
+  const estado = () =>
+    abas.map((a) => ({
+      id: a.id,
+      alvo: a.alvo,
+      titulo: a.view.webContents.getTitle(),
+      url: a.view.webContents.getURL(),
+      carregando: a.view.webContents.isLoading(),
+      ativa: a === ativa,
+      podeVoltar: a.view.webContents.navigationHistory.canGoBack(),
+      podeAvancar: a.view.webContents.navigationHistory.canGoForward(),
+    }));
+
+  const avisarUi = () => {
+    if (win && !win.isDestroyed()) win.webContents.send('abas', estado());
+    if (win && ativa) win.setTitle(`${ativa.view.webContents.getTitle() || 'Browsia'} — Browsia`);
+  };
+
+  const layout = () => {
+    if (!win || !ativa) return;
+    const [w, h] = win.getContentSize();
+    ativa.view.setBounds({ x: 0, y: BARRA, width: w, height: Math.max(0, h - BARRA) });
+  };
+
+  const normalizarUrl = (t) => {
+    t = (t || '').trim();
+    if (!t) return INICIO;
+    if (/^[a-z][a-z0-9+.-]*:/i.test(t)) return t;
+    if (/^[^\s]+\.[^\s]{2,}(\/.*)?$/.test(t) || /^localhost(:\d+)?(\/.*)?$/.test(t)) return 'https://' + t;
+    return 'https://www.google.com/search?q=' + encodeURIComponent(t);
+  };
+
+  function novaAba(url, ativar = true) {
+    const view = new WebContentsView({
+      webPreferences: { partition: PARTICAO, sandbox: true, contextIsolation: true, nodeIntegration: false },
+    });
+    view.setBackgroundColor('#ffffff');
+    const aba = { id: proximoId++, view, alvo: null };
+    abas.push(aba);
+    const wc = view.webContents;
+    // id do alvo CDP desta aba: é como o servidor MCP acha a aba certa
+    try {
+      wc.debugger.attach('1.3');
+      wc.debugger
+        .sendCommand('Target.getTargetInfo')
+        .then((r) => {
+          aba.alvo = r.targetInfo.targetId;
+          avisarUi();
+        })
+        .catch(() => {})
+        .finally(() => {
+          try {
+            wc.debugger.detach();
+          } catch {}
+        });
+    } catch {}
+    wc.setUserAgent(UA);
+    wc.setWindowOpenHandler(({ url: u }) => {
+      novaAba(u);
+      return { action: 'deny' };
+    });
+    for (const ev of ['page-title-updated', 'did-navigate', 'did-navigate-in-page', 'did-start-loading', 'did-stop-loading']) wc.on(ev, avisarUi);
+    wc.on('before-input-event', (e, input) => atalhos(e, input));
+    if (ativar) trocarAba(aba.id);
+    wc.loadURL(normalizarUrl(url)).catch(() => {});
+    avisarUi();
+    return aba.id;
+  }
+
+  function trocarAba(id) {
+    const aba = abas.find((a) => a.id === id);
+    if (!aba) return false;
+    if (ativa && ativa !== aba) win.contentView.removeChildView(ativa.view);
+    ativa = aba;
+    win.contentView.addChildView(aba.view);
+    layout();
+    aba.view.webContents.focus();
+    avisarUi();
+    return true;
+  }
+
+  function fecharAba(id) {
+    const i = abas.findIndex((a) => a.id === id);
+    if (i < 0) return false;
+    const [aba] = abas.splice(i, 1);
+    if (ativa === aba) {
+      win.contentView.removeChildView(aba.view);
+      ativa = null;
+    }
+    aba.view.webContents.close();
+    if (!abas.length) novaAba(INICIO);
+    else if (!ativa) trocarAba(abas[Math.min(i, abas.length - 1)].id);
+    avisarUi();
+    return true;
+  }
+
+  function atalhos(e, input) {
+    if (input.type !== 'keyDown') return;
+    const ctrl = input.control || input.meta;
+    const k = input.key.toLowerCase();
+    let feito = true;
+    if (ctrl && k === 't') novaAba(INICIO);
+    else if (ctrl && k === 'w') ativa && fecharAba(ativa.id);
+    else if (ctrl && k === 'l') win.webContents.focus(), win.webContents.send('focar-endereco');
+    else if ((ctrl && k === 'r') || k === 'f5') ativa?.view.webContents.reload();
+    else if (input.alt && k === 'arrowleft') ativa?.view.webContents.navigationHistory.goBack();
+    else if (input.alt && k === 'arrowright') ativa?.view.webContents.navigationHistory.goForward();
+    else if (k === 'f12') ativa?.view.webContents.toggleDevTools();
+    else if (ctrl && k === 'tab') {
+      const i = abas.indexOf(ativa);
+      trocarAba(abas[(i + (input.shift ? abas.length - 1 : 1)) % abas.length].id);
+    } else feito = false;
+    if (feito) e.preventDefault();
+  }
+
+  // ------------------------------------------------------------ IPC da barra
+  ipcMain.handle('nova', (_e, url) => novaAba(url));
+  ipcMain.handle('fechar', (_e, id) => fecharAba(id));
+  ipcMain.handle('trocar', (_e, id) => trocarAba(id));
+  ipcMain.handle('estado', () => estado());
+  ipcMain.handle('navegar', (_e, url) => ativa?.view.webContents.loadURL(normalizarUrl(url)).catch(() => {}));
+  ipcMain.handle('voltar', () => ativa?.view.webContents.navigationHistory.goBack());
+  ipcMain.handle('avancar', () => ativa?.view.webContents.navigationHistory.goForward());
+  ipcMain.handle('recarregar', () => (ativa?.view.webContents.isLoading() ? ativa.view.webContents.stop() : ativa?.view.webContents.reload()));
+  ipcMain.handle('sair', () => {
+    setTimeout(() => app.quit(), 100);
+    return true;
+  });
+  ipcMain.handle('pasta-downloads', () => pastaDownloads);
+  ipcMain.handle('downloads', () => {
+    try {
+      return JSON.parse(fs.readFileSync(logDownloads(), 'utf8'));
+    } catch {
+      return [];
+    }
+  });
+  ipcMain.handle('abrir-pasta-downloads', () => {
+    fs.mkdirSync(pastaDownloads, { recursive: true });
+    shell.openPath(pastaDownloads);
+  });
+  ipcMain.handle('instalar-claude', async () => {
+    try {
+      const arq = instalarNoClaude();
+      await dialog.showMessageBox(win, { type: 'info', message: 'Browsia registrado no Claude Desktop.', detail: `${arq}\n\nFeche e abra o Claude Desktop para ele aparecer.` });
+    } catch (e) {
+      await dialog.showMessageBox(win, { type: 'error', message: 'Não consegui registrar no Claude Desktop.', detail: String(e) });
+    }
+  });
+
+  // ------------------------------------------------------------ downloads
+  function prepararSessao() {
+    const s = session.fromPartition(PARTICAO);
+    s.setUserAgent(UA);
+    s.on('will-download', (_e, item) => {
+      fs.mkdirSync(pastaDownloads, { recursive: true });
+      const nome = item.getFilename();
+      const ext = path.extname(nome);
+      let destino = path.join(pastaDownloads, nome);
+      for (let i = 1; fs.existsSync(destino); i++) destino = path.join(pastaDownloads, `${path.basename(nome, ext)} (${i})${ext}`);
+      item.setSavePath(destino);
+      item.once('done', (_ev, st) => {
+        let lista = [];
+        try {
+          lista = JSON.parse(fs.readFileSync(logDownloads(), 'utf8'));
+        } catch {}
+        lista.unshift({ arquivo: st === 'completed' ? destino : null, estado: st, url: item.getURL(), quando: new Date().toISOString() });
+        fs.writeFileSync(logDownloads(), JSON.stringify(lista.slice(0, 50), null, 2));
+        if (win && !win.isDestroyed()) win.webContents.send('download', { nome: path.basename(destino), estado: st });
+      });
+    });
+  }
+
+  app.on('second-instance', (_e, argv) => {
+    if (!win) return;
+    if (win.isMinimized()) win.restore();
+    win.focus();
+    const url = argv.find((a) => /^https?:\/\//i.test(a));
+    if (url) novaAba(url);
+  });
+
+  app.whenReady().then(() => {
+    Menu.setApplicationMenu(null);
+    prepararSessao();
+    win = new BrowserWindow({
+      width: Number(process.env.BROWSIA_LARGURA || 1366),
+      height: Number(process.env.BROWSIA_ALTURA || 900),
+      title: 'Browsia',
+      backgroundColor: '#15181c',
+      icon: path.join(aqui, 'icone.png'),
+      show: process.env.BROWSIA_OCULTO !== '1',
+      webPreferences: { preload: path.join(aqui, 'preload.cjs'), contextIsolation: true, sandbox: false },
+    });
+    win.loadFile(path.join(aqui, 'ui.html'));
+    win.on('resize', layout);
+    win.webContents.on('before-input-event', (e, input) => atalhos(e, input));
+    win.on('closed', () => {
+      win = null;
+    });
+    const urlInicial = process.argv.slice(1).find((a) => /^https?:\/\//i.test(a));
+    novaAba(urlInicial || INICIO);
+  });
+
+  app.on('window-all-closed', () => app.quit());
+}
