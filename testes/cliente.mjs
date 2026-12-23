@@ -1,0 +1,76 @@
+// Teste de ponta a ponta: sobe uma página local, conecta no servidor MCP e
+// confere upload direto, upload por janela interceptada, arrastar e soltar,
+// select, digitação e download.
+// Uso: node testes/cliente.mjs   (NAVEGADOR=<caminho do chrome> HEADLESS=1 opcionais)
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const aqui = path.dirname(fileURLToPath(import.meta.url));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'browsia-'));
+fs.writeFileSync(path.join(tmp, 'a.txt'), 'oi\n');
+fs.writeFileSync(path.join(tmp, 'grande.bin'), Buffer.alloc(300000, 7));
+const html = fs.readFileSync(path.join(aqui, 'pagina.html'));
+
+const srv = http.createServer((req, res) => {
+  if (req.url === '/') return res.end(html);
+  if (req.url === '/a.txt') return res.end('oi\n');
+  if (req.url === '/dl') {
+    res.setHeader('content-disposition', 'attachment; filename="baixado.bin"');
+    return res.end(Buffer.alloc(1234, 1));
+  }
+  res.statusCode = 404;
+  res.end();
+});
+await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+const base = `http://127.0.0.1:${srv.address().port}`;
+
+const t = new StdioClientTransport({
+  command: process.execPath,
+  args: [process.env.SERVIDOR || path.join(aqui, '..', 'server', 'index.js')],
+  env: { ...process.env, PERFIL: path.join(tmp, 'perfil'), DOWNLOADS: path.join(tmp, 'dl'), PORTA: process.env.PORTA || '9444' },
+});
+const c = new Client({ name: 'teste', version: '1' });
+await c.connect(t);
+let falhas = 0;
+const call = async (name, args = {}) => {
+  const r = await c.callTool({ name, arguments: args });
+  const txt = r.content.map((x) => (x.type === 'text' ? x.text : `[imagem ${x.data.length} b64]`)).join('\n');
+  console.log(`\n### ${name}${r.isError ? ' [ERRO]' : ''}\n${txt.slice(0, 1200)}`);
+  return { ...r, txt };
+};
+const confere = (cond, msg) => {
+  console.log(`${cond ? 'OK  ' : 'FALHA'} ${msg}`);
+  if (!cond) falhas++;
+};
+
+await call('navegar', { url: base + '/' });
+const lp = await call('ler_pagina', { modo: 'elementos' });
+confere(/\[e1\] ARQUIVO/.test(lp.txt) && /ARQUIVO \(oculto\)/.test(lp.txt), 'campos de arquivo listados, inclusive oculto');
+await call('enviar_arquivo', { ref: 'e1', arquivos: [path.join(tmp, 'a.txt'), path.join(tmp, 'grande.bin')] });
+await call('enviar_arquivo', { texto: 'Escolher arquivo', urls: [base + '/a.txt'] });
+await call('soltar_arquivo', { texto: 'Arraste aqui', conteudos: [{ nome: 'x.txt', base64: Buffer.from('ola mundo').toString('base64') }] });
+const varios = await call('enviar_arquivo', { arquivos: [path.join(tmp, 'a.txt')] });
+confere(varios.isError, 'sem alvo e com 2 campos pede indice');
+await call('selecionar', { seletor: '#s', opcoes: ['Dois'] });
+await call('digitar', { seletor: '#nome', valor: 'Felipe' });
+const r = await call('executar_js', {
+  codigo: "return ['r1','r2','r3'].map(i=>document.getElementById(i).textContent).join('|') + '|' + s.value + '|' + nome.value",
+});
+confere(r.txt === 'a.txt:3,grande.bin:300000|a.txt:3|x.txt:9|Dois|Felipe', 'uploads, drop, select e digitação: ' + r.txt);
+const pr = await call('print', {});
+confere(pr.content[0].type === 'image', 'print devolve imagem');
+await call('executar_js', { codigo: `location.href='${base}/dl'; return 1` });
+await call('esperar', { segundos: 2 });
+const dl = await call('downloads');
+confere(/baixado\.bin/.test(dl.txt), 'download salvo na pasta');
+
+await call('fechar_navegador');
+await c.close();
+srv.close();
+console.log(`\n${falhas ? falhas + ' falha(s)' : 'Tudo certo'}`);
+process.exit(falhas ? 1 : 0);

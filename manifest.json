@@ -1,0 +1,135 @@
+{
+  "manifest_version": "0.2",
+  "name": "browsia",
+  "display_name": "Browsia",
+  "version": "0.1.0",
+  "description": "Navegador (Chrome/Edge com perfil próprio) controlado pelo Claude via MCP, com envio de arquivos para sites.",
+  "long_description": "O Browsia abre o Chrome ou o Edge do PC com um perfil separado e deixa o Claude navegar, ler a página, clicar, digitar, tirar print e ENVIAR ARQUIVOS (campo de upload, botão que abre a janela de arquivo ou área de arrastar e soltar). O navegador é um processo normal, sem a marca de automação, então o login do Google funciona e você pode usar a mesma janela à mão.",
+  "author": {
+    "name": "Senembi T-Labs"
+  },
+  "icon": "icon.png",
+  "server": {
+    "type": "node",
+    "entry_point": "server/index.js",
+    "mcp_config": {
+      "command": "node",
+      "args": [
+        "${__dirname}/server/index.js"
+      ],
+      "env": {
+        "NAVEGADOR": "${user_config.navegador}",
+        "PORTA": "${user_config.porta}",
+        "DOWNLOADS": "${user_config.downloads}"
+      }
+    }
+  },
+  "tools": [
+    {
+      "name": "navegar",
+      "description": "Abre uma URL na aba atual"
+    },
+    {
+      "name": "ler_pagina",
+      "description": "Texto e elementos interativos com refs"
+    },
+    {
+      "name": "clicar",
+      "description": "Clica num elemento"
+    },
+    {
+      "name": "clicar_xy",
+      "description": "Clica numa coordenada"
+    },
+    {
+      "name": "digitar",
+      "description": "Escreve num campo"
+    },
+    {
+      "name": "tecla",
+      "description": "Aperta tecla ou atalho"
+    },
+    {
+      "name": "selecionar",
+      "description": "Escolhe opção de um select"
+    },
+    {
+      "name": "rolar",
+      "description": "Rola a página"
+    },
+    {
+      "name": "passar_mouse",
+      "description": "Passa o mouse sobre um elemento"
+    },
+    {
+      "name": "print",
+      "description": "Print da aba"
+    },
+    {
+      "name": "enviar_arquivo",
+      "description": "Envia arquivos para um campo de upload"
+    },
+    {
+      "name": "soltar_arquivo",
+      "description": "Arrasta e solta arquivos numa área"
+    },
+    {
+      "name": "abas",
+      "description": "Lista, abre, troca e fecha abas"
+    },
+    {
+      "name": "esperar",
+      "description": "Espera texto ou tempo"
+    },
+    {
+      "name": "executar_js",
+      "description": "Executa JavaScript na aba"
+    },
+    {
+      "name": "downloads",
+      "description": "Lista os downloads"
+    },
+    {
+      "name": "fechar_navegador",
+      "description": "Fecha a janela do Browsia"
+    },
+    {
+      "name": "status",
+      "description": "Configuração e conexão"
+    }
+  ],
+  "user_config": {
+    "navegador": {
+      "type": "string",
+      "title": "Navegador",
+      "description": "auto (Chrome, senão Edge), chrome, edge ou o caminho completo do executável",
+      "default": "auto",
+      "required": false
+    },
+    "porta": {
+      "type": "number",
+      "title": "Porta de depuração",
+      "description": "Porta local (127.0.0.1) usada para controlar o navegador",
+      "default": 9333,
+      "required": false
+    },
+    "downloads": {
+      "type": "directory",
+      "title": "Pasta de downloads",
+      "description": "Onde ficam os arquivos baixados pela janela do Browsia",
+      "default": "${HOME}/Downloads/Browsia",
+      "required": false
+    }
+  },
+  "compatibility": {
+    "platforms": [
+      "win32",
+      "darwin",
+      "linux"
+    ],
+    "runtimes": {
+      "node": ">=18.0.0"
+    }
+  },
+  "license": "UNLICENSED"
+}

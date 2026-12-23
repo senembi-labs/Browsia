@@ -1,0 +1,18 @@
+<!doctype html><html><body>
+<h1>Teste upload</h1>
+<input id="direto" type="file" multiple>
+<div id="r1"></div>
+<input id="oculto" type="file" style="display:none">
+<button id="btn" onclick="document.getElementById('oculto').click()">Escolher arquivo</button>
+<div id="r2"></div>
+<div id="zona" style="width:300px;height:120px;border:2px dashed #999">Arraste aqui</div>
+<div id="r3"></div>
+<select id="s"><option>Um</option><option>Dois</option></select>
+<input id="nome" placeholder="Seu nome">
+<script>
+const show=(id,files)=>document.getElementById(id).textContent=[...files].map(f=>f.name+':'+f.size).join(',');
+direto.onchange=e=>show('r1',e.target.files);
+oculto.onchange=e=>show('r2',e.target.files);
+zona.ondragover=e=>e.preventDefault();
+zona.ondrop=e=>{e.preventDefault();show('r3',e.dataTransfer.files)};
+</script></body></html>
