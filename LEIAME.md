@@ -1,87 +1,76 @@
 # Browsia
 
-Navegador controlado pelo Claude via MCP, com **envio de arquivos** para sites.
+Navegador para Windows com **Chromium próprio** (Electron), janela com abas, e **servidor MCP embutido**: o Claude navega, lê a página, clica, digita, tira print e **envia arquivos** para sites.
 
-Não é um navegador escrito do zero: o Browsia abre o **Chrome** (ou o **Edge**, se não houver Chrome) que já está no PC, com um **perfil separado**, e um servidor MCP pequeno (Node + playwright-core) controla essa janela pela porta de depuração local.
+- `Browsia.exe` é um programa fechado: instalador `Browsia-Setup-X.Y.Z.exe`, sem depender do Chrome nem do Node do PC.
+- Perfil próprio e persistente (logins ficam salvos), separado do seu Chrome.
+- Menos funções: sem sincronização, extensões, tradutor ou loja. Menos limitações: sem lista de sites aprovados e sem bloqueio de upload.
+- Você e o Claude usam a **mesma janela**. O Claude sempre age na aba que está ativa.
 
-Por que assim:
+## Instalar
 
-- O navegador é aberto como um processo normal, **sem a marca de automação**. O login do Google costuma funcionar, e você pode usar a mesma janela à mão (logar, conferir, arrastar algo).
-- Os logins ficam salvos no perfil do Browsia (`%LOCALAPPDATA%\Browsia\perfil`), separado do seu Chrome do dia a dia.
-- A porta de depuração fica presa a `127.0.0.1` (só o próprio PC acessa).
-- Menos funções: sem sincronização, sem tradutor, sem Cast. Menos limitações: não há lista de sites aprovados nem bloqueio de upload.
+1. Rode `Browsia-Setup-X.Y.Z.exe` (instala só para o seu usuário, sem pedir administrador, em `%LOCALAPPDATA%\Programs\Browsia`).
+2. O instalador já registra o Browsia no Claude Desktop (`%APPDATA%\Claude\claude_desktop_config.json`, com backup `.antes-do-browsia.bak`). Se precisar refazer, clique no botão **✦** da barra do Browsia.
+3. Feche e abra o Claude Desktop. As ferramentas do Browsia aparecem para o Claude, inclusive nas conversas em nuvem ligadas ao PC.
+4. Na primeira vez, faça login nos sites (ex.: Play Console) na janela do Browsia.
+
+A entrada gravada no config é:
+
+```json
+"browsia": {
+  "command": "C:\\Users\\VOCE\\AppData\\Local\\Programs\\Browsia\\Browsia.exe",
+  "args": ["C:\\Users\\VOCE\\AppData\\Local\\Programs\\Browsia\\resources\\app.asar\\server\\index.js"],
+  "env": { "ELECTRON_RUN_AS_NODE": "1", "BROWSIA_APP": "1" }
+}
+```
+
+(O próprio `Browsia.exe` roda o servidor MCP em modo Node; quando o Claude chama uma ferramenta, ele abre a janela do Browsia se ela estiver fechada.)
+
+## A janela
+
+- Abas (`Ctrl+T` nova, `Ctrl+W` fecha, `Ctrl+Tab` troca, botão do meio fecha), barra de endereço (`Ctrl+L`; texto sem ponto vira pesquisa no Google), voltar/avançar (`Alt+←/→`), recarregar (`F5`), DevTools (`F12`).
+- **⬇** abre a pasta de downloads (`Downloads\Browsia`). **✦** registra no Claude Desktop.
 
 ## Ferramentas MCP
 
 | Ferramenta | O que faz |
 |---|---|
 | `navegar` | Abre URL na aba atual (`voltar`, `avancar`, `recarregar` também) |
-| `ler_pagina` | Título, URL, texto visível e lista de elementos com refs (`e12`; `f1e3` em iframe). Campos de upload aparecem como `ARQUIVO`, mesmo ocultos |
+| `ler_pagina` | Título, URL, texto visível e elementos com refs (`e12`; `f1e3` em iframe). Campos de upload aparecem como `ARQUIVO`, mesmo ocultos |
 | `clicar`, `clicar_xy`, `passar_mouse` | Clique por ref, seletor, texto ou coordenada |
 | `digitar`, `tecla`, `selecionar`, `rolar` | Formulários e teclado |
 | `print` | PNG da vista, da página inteira ou de um elemento; pode salvar no PC |
-| `enviar_arquivo` | Põe arquivos num campo de upload: direto no `<input type=file>` (mesmo oculto) ou clicando no botão e **interceptando a janela de escolher arquivo** (a janela não aparece) |
-| `soltar_arquivo` | Simula arrastar e soltar arquivos numa área "arraste aqui" |
+| `enviar_arquivo` | Arquivos num campo de upload: direto no `<input type=file>` (mesmo oculto) ou clicando no botão com a **janela de escolher arquivo interceptada** |
+| `soltar_arquivo` | Arrastar e soltar arquivos numa área "arraste aqui" |
 | `abas` | Listar, abrir, trocar, fechar |
 | `esperar` | Espera um texto aparecer ou N segundos |
-| `executar_js` | Roda JavaScript na aba |
-| `downloads` | Lista o que foi baixado (vai para `Downloads\Browsia`) |
+| `executar_js` | JavaScript na aba |
+| `downloads` | Últimos downloads |
 | `status`, `fechar_navegador` | Diagnóstico e fechar a janela |
 
-Os arquivos de `enviar_arquivo`/`soltar_arquivo` podem vir de:
+Arquivos de `enviar_arquivo`/`soltar_arquivo`: `arquivos` (caminhos do PC), `urls` (o servidor baixa antes) ou `conteudos` (base64 com nome).
 
-- `arquivos`: caminhos no PC (`C:\Users\...\icone.png`);
-- `urls`: o servidor baixa antes de enviar (ex.: asset de release do GitHub);
-- `conteudos`: base64 com nome (arquivos pequenos).
+## Como funciona por dentro
 
-## Instalar no Claude Desktop (Windows)
-
-1. Baixe `browsia-X.Y.Z.mcpb` (artefato do Actions ou release).
-2. Dê dois cliques no arquivo, ou no Claude Desktop: **Configurações › Extensões › Instalar extensão…** e escolha o `.mcpb`.
-3. Nas opções da extensão: Navegador `auto` (Chrome, senão Edge), porta `9333`, pasta de downloads.
-4. Peça ao Claude: "abra o Browsia em play.google.com/console". Na primeira vez, faça o login na janela que abrir.
-
-O Claude Desktop roda o servidor com o Node que vem dentro dele; não precisa instalar Node.
-
-Alternativa sem extensão (`claude_desktop_config.json`, exige Node instalado):
-
-```json
-{
-  "mcpServers": {
-    "browsia": {
-      "command": "node",
-      "args": ["C:\\Users\\SEU_USUARIO\\Dev\\Browsia\\server\\index.js"],
-      "env": { "NAVEGADOR": "auto", "PORTA": "9333" }
-    }
-  }
-}
-```
-
-(rode `npm ci --omit=dev` na pasta antes)
-
-## Variáveis
-
-| Variável | Padrão |
-|---|---|
-| `NAVEGADOR` | `auto` · `chrome` · `edge` · caminho do executável |
-| `PERFIL` | `%LOCALAPPDATA%\Browsia\perfil` |
-| `PORTA` | `9333` |
-| `DOWNLOADS` | `%USERPROFILE%\Downloads\Browsia` |
-| `HEADLESS` | `0` (`1` = sem janela, para testes) |
-| `LARGURA`, `ALTURA` | `1366`, `900` |
+- `app/main.js`: Electron. Cada aba é um `WebContentsView` com a partição `persist:browsia`; a janela liga a porta de depuração em `127.0.0.1:9333`. User agent de Chrome comum (sem "Electron").
+- `app/ui.html`, `ui.js`, `preload.cjs`: a barra. Ela expõe `window.browsia` (abas, estado, downloads), que o servidor também usa.
+- `server/index.js`: servidor MCP (`@modelcontextprotocol/sdk` + `playwright-core`), conecta por CDP na porta local e acha a aba ativa pelo id de alvo que a barra informa.
+- Modos do executável: `Browsia.exe` (janela), `Browsia.exe --mcp` (servidor MCP por stdio, alternativa), `Browsia.exe --instalar-claude` (grava o config).
+- O servidor também funciona sem o app, controlando um Chrome/Edge instalado (`node server/index.js`, variáveis `NAVEGADOR`, `PERFIL`, `PORTA`).
 
 ## Limitações conhecidas
 
-- Diálogos `alert/confirm` da página são fechados automaticamente enquanto o servidor está conectado.
-- Downloads da janela passam pelo servidor e vão para a pasta configurada (não para a pasta padrão do Chrome).
-- Se outra janela já estiver usando o mesmo perfil sem a porta de depuração, feche-a antes.
+- O Google às vezes recusa login em navegadores embutidos ("este navegador pode não ser seguro"). O Browsia usa user agent de Chrome para evitar isso, mas não dá para garantir. Se acontecer, o servidor ainda pode controlar o Chrome do PC (modo sem app).
+- Diálogos `alert/confirm` são fechados automaticamente enquanto o Claude está conectado.
+- Sem atualização automática ainda.
 
 ## Desenvolvimento
 
 ```
 npm ci
-npm test          # teste de ponta a ponta (página local com upload, drop, select, download)
-npm run pacote    # gera dist/browsia.mcpb
+npm run app              # abre a janela
+npm run test:app         # teste de ponta a ponta do app (no Linux: xvfb-run -a)
+npm run exe              # instalador Windows (rodar no Windows; o CI faz isso)
 ```
 
-No Linux, rode o teste com `NAVEGADOR=<caminho do chrome> HEADLESS=1 npm test`.
+O workflow **Browsia.exe** testa no Linux, gera o instalador no Windows (artefato `Browsia-Setup`) e, em `main`, cria a release `v<versão>` se ela ainda não existir.

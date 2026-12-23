@@ -1,0 +1,42 @@
+name: Browsia.exe
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  teste:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: sudo apt-get update && sudo apt-get install -y xvfb
+      - name: Teste do app (Electron, MCP por --mcp)
+        run: MODO_APP=1 xvfb-run -a node testes/cliente.mjs
+  exe:
+    needs: teste
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: npx electron-builder --win nsis --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Browsia-Setup
+          path: dist/Browsia-Setup-*.exe
+      - name: Release v<versão> (só em main, se ainda não existir)
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=$(node -p "require('./package.json').version")
+          if ! gh release view "v$V" >/dev/null 2>&1; then
+            gh release create "v$V" dist/Browsia-Setup-$V.exe --title "Browsia $V" --notes "Instalador do Browsia $V para Windows."
+          fi

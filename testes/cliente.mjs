@@ -29,10 +29,34 @@ const srv = http.createServer((req, res) => {
 await new Promise((r) => srv.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${srv.address().port}`;
 
+// MODO_APP=1: testa o Browsia.exe (Electron) com --mcp; senão, o servidor com Chrome externo.
+const modoApp = process.env.MODO_APP === '1';
+const electron = modoApp ? (await import('electron')).default : null;
+// EXE_TESTE=<Browsia empacotado>: testa o executável; COMO_NODE=1 usa ELECTRON_RUN_AS_NODE (modo do config).
+const exe = process.env.EXE_TESTE;
+const comoNode = process.env.COMO_NODE === '1';
+let comando = modoApp ? electron : process.execPath;
+let argumentos = modoApp ? ['--no-sandbox', path.join(aqui, '..'), '--mcp'] : [process.env.SERVIDOR || path.join(aqui, '..', 'server', 'index.js')];
+const extra = {};
+if (modoApp && exe) {
+  comando = exe;
+  argumentos = comoNode ? [path.join(path.dirname(exe), 'resources', 'app.asar', 'server', 'index.js')] : ['--no-sandbox', '--mcp'];
+  if (comoNode) Object.assign(extra, { ELECTRON_RUN_AS_NODE: '1', BROWSIA_APP: '1', BROWSIA_EXE_ARGS: '["--no-sandbox"]' });
+}
 const t = new StdioClientTransport({
-  command: process.execPath,
-  args: [process.env.SERVIDOR || path.join(aqui, '..', 'server', 'index.js')],
-  env: { ...process.env, PERFIL: path.join(tmp, 'perfil'), DOWNLOADS: path.join(tmp, 'dl'), PORTA: process.env.PORTA || '9444' },
+  command: comando,
+  args: argumentos,
+  env: {
+    ...extra,
+    ...process.env,
+    PERFIL: path.join(tmp, 'perfil'),
+    DOWNLOADS: path.join(tmp, 'dl'),
+    PORTA: process.env.PORTA || '9444',
+    BROWSIA_PORTA: process.env.PORTA || '9444',
+    BROWSIA_PERFIL: path.join(tmp, 'perfil-app'),
+    BROWSIA_DOWNLOADS: path.join(tmp, 'dl'),
+    BROWSIA_SEM_SANDBOX: '1',
+  },
 });
 const c = new Client({ name: 'teste', version: '1' });
 await c.connect(t);
@@ -49,6 +73,12 @@ const confere = (cond, msg) => {
 };
 
 await call('navegar', { url: base + '/' });
+if (modoApp) {
+  await call('abas', { acao: 'nova', url: base + '/a.txt' });
+  const ab = await call('abas', { acao: 'listar' });
+  confere(/1 \*/.test(ab.txt), 'aba nova vira a atual');
+  await call('abas', { acao: 'trocar', indice: 0 });
+}
 const lp = await call('ler_pagina', { modo: 'elementos' });
 confere(/\[e1\] ARQUIVO/.test(lp.txt) && /ARQUIVO \(oculto\)/.test(lp.txt), 'campos de arquivo listados, inclusive oculto');
 await call('enviar_arquivo', { ref: 'e1', arquivos: [path.join(tmp, 'a.txt'), path.join(tmp, 'grande.bin')] });

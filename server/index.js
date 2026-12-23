@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const VERSAO = '0.1.0';
+const VERSAO = '0.2.0';
 const isWin = process.platform === 'win32';
 
 // ---------------------------------------------------------------- configuração
@@ -31,6 +31,8 @@ const CFG = {
   downloads: env('DOWNLOADS', path.join(os.homedir(), 'Downloads', 'Browsia')),
   temp: path.join(BASE, 'temp'),
   headless: env('HEADLESS', '0') === '1',
+  // modo app: o próprio Browsia.exe (Electron) é a janela; definido por app/main.js
+  app: env('BROWSIA_APP', '0') === '1',
   largura: Number(env('LARGURA', '1366')),
   altura: Number(env('ALTURA', '900')),
 };
@@ -95,6 +97,15 @@ async function cdpVivo() {
 }
 
 function abrirProcesso() {
+  if (CFG.app) {
+    const amb = { ...process.env };
+    delete amb.BROWSIA_APP;
+    delete amb.ELECTRON_RUN_AS_NODE;
+    amb.BROWSIA_PORTA = String(CFG.porta);
+    processo = spawn(process.env.BROWSIA_EXE || process.execPath, JSON.parse(process.env.BROWSIA_EXE_ARGS || '[]'), { detached: true, stdio: 'ignore', env: amb });
+    processo.unref();
+    return process.env.BROWSIA_EXE || process.execPath;
+  }
   const exe = acharExecutavel();
   fs.mkdirSync(CFG.perfil, { recursive: true });
   const args = [
@@ -149,6 +160,7 @@ async function conectar() {
     pagina = null;
   });
   context = browser.contexts()[0] || (await browser.newContext());
+  if (CFG.app) return; // no modo app a aba atual vem da barra do Browsia (pag)
   context.pages().forEach(vigiarPagina);
   context.on('page', (p) => {
     vigiarPagina(p);
@@ -157,7 +169,52 @@ async function conectar() {
   pagina = abertas[abertas.length - 1] || (await context.newPage());
 }
 
+// ---- modo app: a barra do Browsia (ui.html) expõe window.browsia
+const ehUi = (p) => p.url().startsWith('file:') && p.url().endsWith('/ui.html');
+const alvos = new WeakMap();
+async function alvoDe(p) {
+  if (!alvos.has(p)) {
+    const s = await context.newCDPSession(p);
+    alvos.set(p, (await s.send('Target.getTargetInfo')).targetInfo.targetId);
+    await s.detach().catch(() => {});
+  }
+  return alvos.get(p);
+}
+async function barra() {
+  await conectar();
+  const ui = context.pages().find(ehUi);
+  if (!ui) throw new Error('Barra do Browsia não encontrada. A janela está aberta?');
+  return ui;
+}
+async function estadoApp() {
+  return (await barra()).evaluate(() => window.browsia.estado());
+}
+async function paginaDoAlvo(alvo, ms = 5000) {
+  const limite = Date.now() + ms;
+  for (;;) {
+    for (const p of context.pages()) {
+      if (ehUi(p) || p.isClosed()) continue;
+      if ((await alvoDe(p).catch(() => null)) === alvo) return p;
+    }
+    if (Date.now() > limite) throw new Error('Aba não encontrada pela depuração.');
+    await sleep(200);
+  }
+}
+async function pagApp() {
+  let est = await estadoApp();
+  const limite = Date.now() + 5000;
+  while (!est.find((a) => a.ativa)?.alvo && Date.now() < limite) {
+    await sleep(200);
+    est = await estadoApp();
+  }
+  const a = est.find((x) => x.ativa);
+  if (!a?.alvo) throw new Error('Nenhuma aba ativa no Browsia.');
+  pagina = await paginaDoAlvo(a.alvo);
+  return pagina;
+}
+
 async function pag() {
+  if (CFG.app) return pagApp();
   await conectar();
   if (!pagina || pagina.isClosed()) {
     const abertas = context.pages();
@@ -352,10 +409,11 @@ const server = new McpServer(
   { name: 'browsia', version: VERSAO },
   {
     instructions:
-      'Controla um Chrome/Edge real no PC do Felipe, com perfil próprio (logins ficam salvos). ' +
+      'Controla o navegador Browsia no PC do Felipe (janela própria com Chromium e perfil persistente; logins ficam salvos). ' +
       'Fluxo: navegar -> ler_pagina (lista elementos com refs como e12) -> clicar/digitar/enviar_arquivo pelo ref. ' +
       'enviar_arquivo põe arquivos do PC (caminho), de uma URL ou em base64 num campo de upload, inclusive campos ocultos e botões que abrem a janela de arquivo; ' +
-      'soltar_arquivo simula arrastar e soltar numa área de soltar. Caminhos são do Windows do PC.',
+      'soltar_arquivo simula arrastar e soltar numa área de soltar. Caminhos são do Windows do PC. ' +
+      'O Felipe pode estar usando a mesma janela: a aba atual é a que está ativa na janela.',
   },
 );
 
@@ -665,6 +723,24 @@ server.registerTool(
     },
   },
   ferramenta(async ({ acao, indice, url }) => {
+    if (CFG.app) {
+      const ui = await barra();
+      if (acao === 'nova') {
+        await ui.evaluate((u) => window.browsia.nova(u), url ? (/^[a-z]+:/i.test(url) ? url : `https://${url}`) : undefined);
+        const p = await pagApp();
+        await esperarAssentar(p);
+        return ok('Aba nova.\n' + (await estado(p)));
+      }
+      const est = await estadoApp();
+      if (acao === 'trocar' || acao === 'fechar') {
+        const a = est[indice ?? -1];
+        if (!a) throw new Error(`Índice inválido (0 a ${est.length - 1}).`);
+        await ui.evaluate(([ac, id]) => (ac === 'trocar' ? window.browsia.trocar(id) : window.browsia.fechar(id)), [acao, a.id]);
+        const p = await pagApp();
+        return ok((acao === 'trocar' ? 'Aba atual:\n' : 'Aba fechada. Atual:\n') + (await estado(p)));
+      }
+      return ok(est.map((a, i) => `${i}${a.ativa ? ' *' : ''}  ${a.titulo || '(sem título)'}  ${a.url}`).join('\n') + '\n(* = aba atual)');
+    }
     await pag();
     const abas = context.pages();
     if (acao === 'nova') {
@@ -732,6 +808,13 @@ server.registerTool(
     inputSchema: {},
   },
   ferramenta(async () => {
+    if (CFG.app) {
+      const ui = await barra();
+      const lista = await ui.evaluate(() => window.browsia.downloads());
+      const pasta = await ui.evaluate(() => window.browsia.pastaDownloads());
+      if (!lista.length) return ok(`Nenhum download ainda. Pasta: ${pasta}`);
+      return ok(lista.map((d) => `${d.quando}  ${d.arquivo || d.estado}  <- ${d.url}`).join('\n'));
+    }
     await pag();
     if (!downloads.length) return ok(`Nenhum download nesta sessão. Pasta: ${CFG.downloads}`);
     return ok(downloads.map((d) => `${d.quando}  ${d.arquivo || 'FALHOU: ' + d.erro}  <- ${d.url}`).join('\n'));
@@ -743,6 +826,10 @@ server.registerTool(
   { description: 'Fecha a janela do Browsia (o perfil e os logins continuam salvos).', inputSchema: {} },
   ferramenta(async () => {
     if (!(await cdpVivo())) return ok('O navegador já estava fechado.');
+    if (CFG.app) {
+      await (await barra()).evaluate(() => window.browsia.sair());
+      return ok('Browsia fechado.');
+    }
     await conectar();
     const s = await browser.newBrowserCDPSession();
     await s.send('Browser.close').catch(() => {});
@@ -757,7 +844,7 @@ server.registerTool(
     const vivo = await cdpVivo();
     let exe = '';
     try {
-      exe = acharExecutavel();
+      exe = CFG.app ? `${process.env.BROWSIA_EXE || process.execPath} (janela própria do Browsia)` : acharExecutavel();
     } catch (e) {
       exe = e.message;
     }
@@ -765,7 +852,7 @@ server.registerTool(
       [
         `Browsia ${VERSAO}`,
         `Executável: ${exe}`,
-        `Perfil: ${CFG.perfil}`,
+        `Perfil: ${CFG.app ? 'perfil do Browsia.exe (persist:browsia)' : CFG.perfil}`,
         `Porta CDP: 127.0.0.1:${CFG.porta} (${vivo ? 'aberta' : 'fechada'})`,
         `Conectado: ${browser?.isConnected() ? 'sim' : 'não'}`,
         `Downloads: ${CFG.downloads}`,
