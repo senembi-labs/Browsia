@@ -19,6 +19,8 @@ const html = fs.readFileSync(path.join(aqui, 'pagina.html'));
 const srv = http.createServer((req, res) => {
   if (req.url === '/') return res.end(html);
   if (req.url === '/a.txt') return res.end('oi\n');
+  if (req.url === '/captcha-teste') return res.end('<button>Nao sou um robo</button>');
+  if (req.url === '/com-captcha') return res.end('<h1>Login</h1><iframe id=cap src="/captcha-teste" style="width:300px;height:80px;position:absolute;left:10px;top:100px"></iframe>');
   if (req.url === '/dl') {
     res.setHeader('content-disposition', 'attachment; filename="baixado.bin"');
     return res.end(Buffer.alloc(1234, 1));
@@ -56,6 +58,7 @@ const t = new StdioClientTransport({
     BROWSIA_PERFIL: path.join(tmp, 'perfil-app'),
     BROWSIA_DOWNLOADS: path.join(tmp, 'dl'),
     BROWSIA_SEM_SANDBOX: '1',
+    BROWSIA_VERIF_TESTE: 'captcha-teste',
   },
 });
 const c = new Client({ name: 'teste', version: '1' });
@@ -99,6 +102,16 @@ await call('esperar', { segundos: 2 });
 const dl = await call('downloads');
 confere(/baixado\.bin/.test(dl.txt), 'download salvo na pasta');
 
+// verificação anti-robô: aviso, elementos fora da lista, clique recusado, espera
+const nv = await call('navegar', { url: base + '/com-captcha' });
+confere(/VERIFICAÇÃO ANTI-ROBÔ/.test(nv.txt), 'verificação detectada ao navegar');
+const lv = await call('ler_pagina', { modo: 'elementos' });
+confere(/verificação anti-robô/.test(lv.txt) && !/Nao sou um robo/.test(lv.txt), 'elementos da verificação não listados');
+const cx = await call('clicar_xy', { x: 150, y: 140 });
+confere(cx.isError, 'clique sobre a verificação recusado');
+await call('executar_js', { codigo: "setTimeout(() => document.getElementById('cap').remove(), 3000); return 1" });
+const av = await call('aguardar_verificacao', { segundos: 20 });
+confere(/resolvida/.test(av.txt), 'aguardar_verificacao volta quando some');
 await call('fechar_navegador');
 await c.close();
 srv.close();

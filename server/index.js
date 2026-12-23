@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const VERSAO = '0.2.0';
+const VERSAO = '0.3.0';
 const isWin = process.platform === 'win32';
 
 // ---------------------------------------------------------------- configuração
@@ -239,7 +239,59 @@ async function estado(p) {
   try {
     titulo = await p.title();
   } catch {}
-  return `Aba: ${titulo || '(sem título)'}\nURL: ${p.url()}`;
+  let txt = `Aba: ${titulo || '(sem título)'}\nURL: ${p.url()}`;
+  const v = await detectarVerificacao(p).catch(() => []);
+  if (v.length) {
+    const tipos = [...new Set(v.map((x) => x.tipo))].join(', ');
+    await sinalizarVerificacao(true, tipos);
+    txt +=
+      `\n\n⚠ VERIFICAÇÃO ANTI-ROBÔ na página (${tipos}). Não tente resolver nem clicar nela. ` +
+      'Peça ao Felipe para resolver com o mouse na janela do Browsia (ela já mostra o aviso) e chame aguardar_verificacao.';
+  } else if (verificacaoAtiva) await sinalizarVerificacao(false);
+  return txt;
+}
+
+// ---- verificação anti-robô: detectar, avisar e esperar o Felipe resolver.
+// O Browsia não resolve nem contorna a verificação: os elementos dela ficam fora da
+// lista de refs e cliques do Claude dentro dela são recusados.
+const RE_VERIF = /(google\.com|recaptcha\.net)\/recaptcha\/|hcaptcha\.com|challenges\.cloudflare\.com|arkoselabs\.com|funcaptcha\.com|captcha-delivery\.com/i;
+const RE_VERIF_TESTE = process.env.BROWSIA_VERIF_TESTE ? new RegExp(process.env.BROWSIA_VERIF_TESTE) : null; // só para testes
+const ehFrameVerif = (f) => RE_VERIF.test(f.url()) || !!RE_VERIF_TESTE?.test(f.url());
+function tipoVerif(u) {
+  if (/recaptcha/i.test(u)) return 'reCAPTCHA';
+  if (/hcaptcha/i.test(u)) return 'hCaptcha';
+  if (/cloudflare/i.test(u)) return 'Cloudflare';
+  if (/arkose|funcaptcha/i.test(u)) return 'Arkose';
+  return 'captcha';
+}
+let verificacaoAtiva = false;
+async function detectarVerificacao(p) {
+  const achados = [];
+  for (const f of p.frames()) {
+    if (f === p.mainFrame() || !ehFrameVerif(f) || /[?&]size=invisible/.test(f.url())) continue;
+    try {
+      const el = await f.frameElement();
+      const caixa = await el.boundingBox();
+      if (caixa && caixa.width > 40 && caixa.height > 40 && (await el.isVisible())) achados.push({ tipo: tipoVerif(f.url()), caixa });
+    } catch {}
+  }
+  const u = p.url();
+  if (/^https?:\/\/(www\.)?google\.[a-z.]+\/sorry\//i.test(u)) achados.push({ tipo: 'Google (tráfego incomum)' });
+  let titulo = '';
+  try {
+    titulo = await p.title();
+  } catch {}
+  if (/^(just a moment|um momento|attention required|verifying you are human)/i.test(titulo.trim())) achados.push({ tipo: 'Cloudflare' });
+  return achados;
+}
+async function sinalizarVerificacao(ativo, texto = '') {
+  if (verificacaoAtiva === ativo) return;
+  verificacaoAtiva = ativo;
+  if (!CFG.app) return;
+  try {
+    const ui = context.pages().find(ehUi);
+    await ui?.evaluate(([a, t]) => window.browsia.verificacao(a, t), [ativo, texto]);
+  } catch {}
 }
 
 async function esperarAssentar(p) {
@@ -330,6 +382,10 @@ async function marcarTudo(p, max = 300) {
   for (let i = 0; i < frames.length; i++) {
     const f = frames[i];
     const prefixo = i === 0 ? 'e' : `f${i}e`;
+    if (i > 0 && ehFrameVerif(f)) {
+      if (!/[?&]size=invisible/.test(f.url())) saida.push(`-- iframe f${i}: verificação anti-robô (${tipoVerif(f.url())}); o Felipe resolve, elementos não listados`);
+      continue;
+    }
     try {
       const r = await f.evaluate(scriptMarcar, { prefixo, max });
       if (r.lista.length) {
@@ -348,6 +404,7 @@ async function localizar(p, { ref, seletor, texto }) {
     const m = /^f(\d+)e\d+$/.exec(ref);
     const frame = m ? p.frames()[Number(m[1])] : p.mainFrame();
     if (!frame) throw new Error(`Quadro do ref ${ref} não existe mais. Rode ler_pagina de novo.`);
+    if (ehFrameVerif(frame)) throw new Error('Esse elemento é de uma verificação anti-robô. Peça ao Felipe para resolver e use aguardar_verificacao.');
     const loc = frame.locator(`[data-mcp-ref="${ref}"]`);
     if ((await loc.count()) === 0) throw new Error(`Ref ${ref} não encontrado (a página mudou?). Rode ler_pagina de novo.`);
     return loc.first();
@@ -413,7 +470,8 @@ const server = new McpServer(
       'Fluxo: navegar -> ler_pagina (lista elementos com refs como e12) -> clicar/digitar/enviar_arquivo pelo ref. ' +
       'enviar_arquivo põe arquivos do PC (caminho), de uma URL ou em base64 num campo de upload, inclusive campos ocultos e botões que abrem a janela de arquivo; ' +
       'soltar_arquivo simula arrastar e soltar numa área de soltar. Caminhos são do Windows do PC. ' +
-      'O Felipe pode estar usando a mesma janela: a aba atual é a que está ativa na janela.',
+      'O Felipe pode estar usando a mesma janela: a aba atual é a que está ativa na janela. ' +
+      'Se aparecer verificação anti-robô, não tente resolver: o Felipe resolve na janela e você chama aguardar_verificacao.',
   },
 );
 
@@ -503,6 +561,9 @@ server.registerTool(
   },
   ferramenta(async ({ x, y }) => {
     const p = await pag();
+    const v = await detectarVerificacao(p);
+    if (v.some(({ caixa: c }) => c && x >= c.x && x <= c.x + c.width && y >= c.y && y <= c.y + c.height))
+      throw new Error('Esse ponto fica sobre uma verificação anti-robô. Peça ao Felipe para resolver e use aguardar_verificacao.');
     await p.mouse.click(x, y);
     await esperarAssentar(p);
     return ok('Clicado.\n' + (await estado(p)));
@@ -818,6 +879,31 @@ server.registerTool(
     await pag();
     if (!downloads.length) return ok(`Nenhum download nesta sessão. Pasta: ${CFG.downloads}`);
     return ok(downloads.map((d) => `${d.quando}  ${d.arquivo || 'FALHOU: ' + d.erro}  <- ${d.url}`).join('\n'));
+  }),
+);
+
+server.registerTool(
+  'aguardar_verificacao',
+  {
+    description:
+      'Espera o Felipe resolver uma verificação anti-robô (reCAPTCHA, hCaptcha, Cloudflare...) na janela do Browsia. A janela mostra o aviso; esta ferramenta volta quando a verificação some ou o tempo acaba.',
+    inputSchema: { segundos: z.number().optional().describe('Tempo máximo de espera (padrão 180, máx. 600)') },
+  },
+  ferramenta(async ({ segundos = 180 }) => {
+    let p = await pag();
+    const limite = Date.now() + Math.min(Math.max(segundos, 5), 600) * 1000;
+    let v = await detectarVerificacao(p);
+    if (!v.length) return ok('Nenhuma verificação na página.\n' + (await estado(p)));
+    await sinalizarVerificacao(true, [...new Set(v.map((x) => x.tipo))].join(', '));
+    while (v.length && Date.now() < limite) {
+      await sleep(2000);
+      p = await pag();
+      v = await detectarVerificacao(p).catch(() => []);
+    }
+    if (v.length) return ok(`A verificação ainda está na página depois de ${segundos} s. Lembre o Felipe de resolver e chame de novo.`);
+    await sinalizarVerificacao(false);
+    await esperarAssentar(p);
+    return ok('Verificação resolvida pelo Felipe.\n' + (await estado(p)));
   }),
 );
 

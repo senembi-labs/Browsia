@@ -13,6 +13,8 @@ contextBridge.exposeInMainWorld('browsia', {
   downloads: () => ipcRenderer.invoke('downloads'),
   pastaDownloads: () => ipcRenderer.invoke('pasta-downloads'),
   sair: () => ipcRenderer.invoke('sair'),
+  verificacao: (ativo, texto) => ipcRenderer.invoke('verificacao', ativo, texto),
+  aoVerificacao: (fn) => ipcRenderer.on('verificacao', (_e, d) => fn(d)),
   abrirPastaDownloads: () => ipcRenderer.invoke('abrir-pasta-downloads'),
   instalarClaude: () => ipcRenderer.invoke('instalar-claude'),
   aoMudarAbas: (fn) => ipcRenderer.on('abas', (_e, l) => fn(l)),

@@ -25,6 +25,10 @@
   #endereco { flex:1; height:32px; border:1px solid transparent; border-radius:16px; padding:0 14px; background:#121519; color:var(--texto); font:inherit; outline:none; }
   #endereco:focus { border-color:var(--lima); }
   #aviso { position:fixed; right:100px; top:46px; padding:4px 10px; border-radius:8px; background:var(--lima); color:#111; font-weight:600; display:none; }
+  #verif { display:none; padding:6px 12px; border-radius:16px; background:#ffcc33; color:#111; font-weight:700; white-space:nowrap; animation:pulsar 1.2s ease-in-out infinite; }
+  @keyframes pulsar { 50% { background:#ffe08a; } }
+  body.verif #verif { display:block; }
+  body.verif #marca { display:none; }
   .marca { color:var(--lima); font-weight:700; letter-spacing:.5px; padding:0 4px; font-family:"Archivo Narrow", "Arial Narrow", sans-serif; }
 </style>
 </head>
@@ -37,7 +41,8 @@
     <input id="endereco" spellcheck="false" placeholder="Pesquise ou digite um endereço">
     <button id="downloads" title="Pasta de downloads">⬇</button>
     <button id="claude" title="Registrar o Browsia no Claude Desktop">✦</button>
-    <span class="marca">BROWSIA</span>
+    <span class="marca" id="marca">BROWSIA</span>
+    <span id="verif">⚠ Verificação anti-robô: resolva com o mouse. O Claude está esperando.</span>
   </div>
   <div id="aviso"></div>
   <script src="ui.js"></script>
