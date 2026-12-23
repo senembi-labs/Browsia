@@ -46,9 +46,20 @@ A entrada gravada no config é:
 | `esperar` | Espera um texto aparecer ou N segundos |
 | `executar_js` | JavaScript na aba |
 | `downloads` | Últimos downloads |
+| `aguardar_verificacao` | Espera você resolver uma verificação anti-robô na janela |
 | `status`, `fechar_navegador` | Diagnóstico e fechar a janela |
 
 Arquivos de `enviar_arquivo`/`soltar_arquivo`: `arquivos` (caminhos do PC), `urls` (o servidor baixa antes) ou `conteudos` (base64 com nome).
+
+## Verificação anti-robô (pausa)
+
+O Browsia **não resolve nem contorna** reCAPTCHA, hCaptcha, Cloudflare e afins. Quando uma delas aparece na aba:
+
+- a barra mostra um aviso amarelo piscando ("resolva com o mouse; o Claude está esperando"), e a janela vem para a frente e pisca na barra de tarefas;
+- as respostas das ferramentas avisam o Claude, que chama `aguardar_verificacao` e espera até a verificação sumir (padrão 180 s, máx. 600 s);
+- os elementos da verificação não entram na lista de refs, e cliques do Claude dentro dela são recusados.
+
+Detecta: iframes visíveis de reCAPTCHA (ignora o invisível), hCaptcha, Cloudflare Turnstile, Arkose/FunCaptcha, DataDome; a página "tráfego incomum" do Google (`/sorry/`); e a página "Just a moment..." da Cloudflare.
 
 ## Como funciona por dentro
 

@@ -221,6 +221,17 @@ function iniciarJanela() {
   ipcMain.handle('voltar', () => ativa?.view.webContents.navigationHistory.goBack());
   ipcMain.handle('avancar', () => ativa?.view.webContents.navigationHistory.goForward());
   ipcMain.handle('recarregar', () => (ativa?.view.webContents.isLoading() ? ativa.view.webContents.stop() : ativa?.view.webContents.reload()));
+  ipcMain.handle('verificacao', (_e, ativo, texto) => {
+    if (!win || win.isDestroyed()) return false;
+    win.flashFrame(!!ativo);
+    if (ativo) {
+      if (win.isMinimized()) win.restore();
+      win.show();
+      win.focus();
+    }
+    win.webContents.send('verificacao', { ativo: !!ativo, texto: texto || '' });
+    return true;
+  });
   ipcMain.handle('sair', () => {
     setTimeout(() => app.quit(), 100);
     return true;

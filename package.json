@@ -1,6 +1,6 @@
 {
   "name": "browsia",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Browsia: navegador com Chromium próprio que o Claude controla via MCP, com envio de arquivos",
   "main": "app/main.js",
   "scripts": {

@@ -52,3 +52,7 @@ b.aoMudarAbas(desenhar);
 b.aoFocarEndereco(() => $('endereco').focus());
 b.aoDownload((d) => aviso(d.estado === 'completed' ? `Baixado: ${d.nome}` : `Download ${d.estado}: ${d.nome}`));
 b.estado().then(desenhar);
+b.aoVerificacao((d) => {
+  document.body.classList.toggle('verif', d.ativo);
+  if (d.ativo && d.texto) $('verif').textContent = `⚠ Verificação anti-robô (${d.texto}): resolva com o mouse. O Claude está esperando.`;
+});
