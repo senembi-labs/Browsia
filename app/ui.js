@@ -56,3 +56,36 @@ b.aoVerificacao((d) => {
   document.body.classList.toggle('verif', d.ativo);
   if (d.ativo && d.texto) $('verif').textContent = `⚠ Verificação anti-robô (${d.texto}): resolva com o mouse. O Claude está esperando.`;
 });
+
+// ---- opções (AdBlock, JS, CSS, imagens, pop-ups)
+const NOMES = { adblock: 'Bloqueador de anúncios', js: 'JavaScript', css: 'CSS', imagens: 'Imagens', popups: 'Pop-ups' };
+function desenharOpcoes(o) {
+  document.querySelectorAll('button.op').forEach((bt) => {
+    const k = bt.dataset.op;
+    bt.classList.toggle('ligado', !!o[k]);
+    const estado = k === 'adblock' ? (o[k] ? 'ligado' : 'desligado') : o[k] ? 'permitido' : 'bloqueado';
+    bt.title = `${NOMES[k]}: ${estado} (clique para trocar)`;
+  });
+  if (o.erroAdblock) aviso('Bloqueador sem listas: ' + o.erroAdblock.slice(0, 60));
+}
+document.querySelectorAll('button.op').forEach((bt) =>
+  bt.addEventListener('click', async () => {
+    const atual = bt.classList.contains('ligado');
+    desenharOpcoes(await b.opcao(bt.dataset.op, !atual));
+  }),
+);
+b.aoOpcoes(desenharOpcoes);
+b.opcoes().then(desenharOpcoes);
+b.aoAviso(aviso);
+
+// ---- salvar senha
+b.aoPedirSalvarSenha((d) => {
+  $('senha-txt').textContent = `Salvar a senha${d.usuario ? ' de ' + d.usuario : ''} em ${d.origem.replace(/^https?:\/\//, '')}?`;
+  document.body.classList.add('senha');
+});
+const fecharSenha = (sim) => {
+  b.salvarSenha(sim);
+  document.body.classList.remove('senha');
+};
+$('senha-sim').addEventListener('click', () => fecharSenha(true));
+$('senha-nao').addEventListener('click', () => fecharSenha(false));

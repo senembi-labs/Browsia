@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const VERSAO = '0.3.0';
+const VERSAO = '0.4.0';
 const isWin = process.platform === 'win32';
 
 // ---------------------------------------------------------------- configuração
@@ -332,7 +332,7 @@ function scriptMarcar({ prefixo, max }) {
     if (el.labels && el.labels.length) return Array.from(el.labels).map((l) => l.innerText).join(' ');
     const txt = el.innerText;
     if (limpar(txt)) return txt;
-    return el.value || el.placeholder || el.title || el.alt || el.getAttribute('name') || '';
+    return (el.type === 'password' ? '' : el.value) || el.placeholder || el.title || el.alt || el.getAttribute('name') || '';
   };
   // limpa marcas antigas
   const antigos = [];
@@ -364,6 +364,7 @@ function scriptMarcar({ prefixo, max }) {
       let extra = '';
       if (tag === 'input' || tag === 'textarea') {
         if (['checkbox', 'radio'].includes(tipo)) extra = el.checked ? ' [marcado]' : '';
+        else if (tipo === 'password') extra = el.value ? ' [preenchido]' : '';
         else if (!arquivo && el.value) extra = ` = "${limpar(el.value).slice(0, 60)}"`;
       }
       if (tag === 'select') extra = ` = "${limpar(el.options[el.selectedIndex]?.text || '')}"`;
@@ -879,6 +880,37 @@ server.registerTool(
     await pag();
     if (!downloads.length) return ok(`Nenhum download nesta sessão. Pasta: ${CFG.downloads}`);
     return ok(downloads.map((d) => `${d.quando}  ${d.arquivo || 'FALHOU: ' + d.erro}  <- ${d.url}`).join('\n'));
+  }),
+);
+
+server.registerTool(
+  'opcoes',
+  {
+    description:
+      'Lê ou muda as opções da janela do Browsia: adblock (bloqueador de anúncios), js, css, imagens (true = permitido) e popups (true = pop-ups abrem em aba nova). Mudar recarrega a aba atual. Sem argumentos, só mostra.',
+    inputSchema: {
+      adblock: z.boolean().optional(),
+      js: z.boolean().optional(),
+      css: z.boolean().optional(),
+      imagens: z.boolean().optional(),
+      popups: z.boolean().optional(),
+    },
+  },
+  ferramenta(async (a) => {
+    if (!CFG.app) throw new Error('Opções só existem na janela própria do Browsia.');
+    const ui = await barra();
+    let o = await ui.evaluate(() => window.browsia.opcoes());
+    for (const k of ['adblock', 'js', 'css', 'imagens', 'popups']) {
+      if (a[k] !== undefined && a[k] !== o[k]) o = await ui.evaluate(([n, v]) => window.browsia.opcao(n, v), [k, a[k]]);
+    }
+    const linhas = [
+      `adblock: ${o.adblock ? 'ligado' : 'desligado'}${o.erroAdblock ? ' (erro: ' + o.erroAdblock + ')' : ''}`,
+      `js: ${o.js ? 'permitido' : 'bloqueado'}`,
+      `css: ${o.css ? 'permitido' : 'bloqueado'}`,
+      `imagens: ${o.imagens ? 'permitidas' : 'bloqueadas'}`,
+      `popups: ${o.popups ? 'abrem em aba nova' : 'bloqueados'}`,
+    ];
+    return ok(linhas.join('\n'));
   }),
 );
 
