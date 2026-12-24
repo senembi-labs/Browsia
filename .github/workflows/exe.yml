@@ -20,6 +20,8 @@ jobs:
   exe:
     needs: teste
     runs-on: windows-latest
+    env:
+      RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -29,7 +31,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Browsia-Setup
-          path: dist/Browsia-Setup-*.exe
+          path: |
+            dist/Browsia-Setup-*.exe
+            dist/Browsia-Setup-*.exe.blockmap
+            dist/latest.yml
       - name: Release v<versão> (só em main, se ainda não existir)
         if: github.ref == 'refs/heads/main'
         shell: bash
@@ -38,5 +43,16 @@ jobs:
         run: |
           V=$(node -p "require('./package.json').version")
           if ! gh release view "v$V" >/dev/null 2>&1; then
-            gh release create "v$V" dist/Browsia-Setup-$V.exe --title "Browsia $V" --notes "Instalador do Browsia $V para Windows."
+            gh release create "v$V" dist/Browsia-Setup-$V.exe dist/Browsia-Setup-$V.exe.blockmap dist/latest.yml --title "Browsia $V" --notes "Instalador do Browsia $V para Windows."
+          fi
+      # O app instalado se atualiza pelas releases PÚBLICAS de senembi-labs/Browsia-releases.
+      # Precisa do secret RELEASES_TOKEN (token com permissão de escrita só nesse repositório).
+      - name: Publicar no Browsia-releases (atualização automática)
+        if: github.ref == 'refs/heads/main' && env.RELEASES_TOKEN != ''
+        shell: bash
+        run: |
+          V=$(node -p "require('./package.json').version")
+          export GH_TOKEN="$RELEASES_TOKEN"
+          if ! gh release view "v$V" -R senembi-labs/Browsia-releases >/dev/null 2>&1; then
+            gh release create "v$V" -R senembi-labs/Browsia-releases dist/Browsia-Setup-$V.exe dist/Browsia-Setup-$V.exe.blockmap dist/latest.yml --title "Browsia $V" --notes "Browsia $V para Windows."
           fi
