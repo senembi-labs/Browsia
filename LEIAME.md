@@ -37,6 +37,12 @@ A entrada gravada no config é:
 - Senhas: depois de um login, a barra pergunta "Salvar a senha?". Na próxima visita ao mesmo site (mesma origem), usuário e senha são preenchidos. Ficam em `senhas.json` no perfil, cada senha criptografada pelo Windows (DPAPI, via `safeStorage`). O `ler_pagina` nunca mostra o conteúdo de campos de senha.
 - Sessões: cookies e armazenamento ficam no perfil; cookies "de sessão" (que o navegador apagaria ao fechar) são mantidos por 30 dias, para os logins continuarem ativos.
 
+## Segundo plano (bandeja)
+
+Fechar a janela no X não encerra o Browsia: ele fica na bandeja, perto do relógio, com as abas, sessões e o MCP prontos para o Claude. Clique no ícone para reabrir. Botão direito no ícone: Abrir, Nova aba, **Iniciar com o Windows (na bandeja)** e **Sair do Browsia** (o único jeito de fechar de vez, além da ferramenta `fechar_navegador`).
+
+Na primeira execução o início com o Windows é ligado (abre oculto, com `--oculto`); desmarque no menu da bandeja se não quiser.
+
 ## Ferramentas MCP
 
 | Ferramenta | O que faz |
