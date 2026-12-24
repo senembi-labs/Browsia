@@ -13,7 +13,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const VERSAO = '0.6.0';
+const VERSAO = (() => {
+  try {
+    return JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+  } catch {
+    return '?';
+  }
+})();
 const isWin = process.platform === 'win32';
 
 // ---------------------------------------------------------------- configuração
@@ -29,7 +35,9 @@ const CFG = {
   perfil: env('PERFIL', path.join(BASE, 'perfil')),
   porta: Number(env('PORTA', '9333')),
   downloads: env('DOWNLOADS', path.join(os.homedir(), 'Downloads', 'Browsia')),
-  temp: path.join(BASE, 'temp'),
+  // Fora do AppData: o Claude da Microsoft Store isola o AppData dos processos que ele abre,
+  // e o Browsia (aberto fora dessa área) não acharia os arquivos temporários de upload.
+  temp: path.join(os.homedir(), '.browsia', 'temp'),
   headless: env('HEADLESS', '0') === '1',
   // modo app: o próprio Browsia.exe (Electron) é a janela; definido por app/main.js
   app: env('BROWSIA_APP', '0') === '1',
@@ -102,9 +110,19 @@ function abrirProcesso() {
     delete amb.BROWSIA_APP;
     delete amb.ELECTRON_RUN_AS_NODE;
     amb.BROWSIA_PORTA = String(CFG.porta);
-    processo = spawn(process.env.BROWSIA_EXE || process.execPath, JSON.parse(process.env.BROWSIA_EXE_ARGS || '[]'), { detached: true, stdio: 'ignore', env: amb });
+    const exe = process.env.BROWSIA_EXE || process.execPath;
+    const extras = JSON.parse(process.env.BROWSIA_EXE_ARGS || '[]');
+    if (isWin && !extras.length && process.env.BROWSIA_ABRIR_DIRETO !== '1') {
+      // Abre pelo Explorer: o Browsia sai fora da área isolada do Claude da Microsoft Store
+      // (senão perfil, logins, atualização e "iniciar com o Windows" ficam numa pasta privada
+      // do pacote). Sem argumentos: a porta padrão do Browsia é a mesma (9333).
+      processo = spawn(path.join(process.env.SystemRoot || 'C:\\Windows', 'explorer.exe'), [exe], { detached: true, stdio: 'ignore' });
+      processo.unref();
+      return `${exe} (pelo Explorer)`;
+    }
+    processo = spawn(exe, extras, { detached: true, stdio: 'ignore', env: amb });
     processo.unref();
-    return process.env.BROWSIA_EXE || process.execPath;
+    return exe;
   }
   const exe = acharExecutavel();
   fs.mkdirSync(CFG.perfil, { recursive: true });
