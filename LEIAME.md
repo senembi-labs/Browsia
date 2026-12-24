@@ -79,7 +79,7 @@ Publicação: o workflow cria a release no próprio Browsia e, se o secret `RELE
 - `app/main.js`: Electron. Cada aba é um `WebContentsView` com a partição `persist:browsia`; a janela liga a porta de depuração em `127.0.0.1:9333`. User agent de Chrome comum (sem "Electron").
 - `app/ui.html`, `ui.js`, `preload.cjs`: a barra. Ela expõe `window.browsia` (abas, estado, downloads), que o servidor também usa.
 - `server/index.js`: servidor MCP (`@modelcontextprotocol/sdk` + `playwright-core`), conecta por CDP na porta local e acha a aba ativa pelo id de alvo que a barra informa.
-- Modos do executável: `Browsia.exe` (janela), `Browsia.exe --mcp` (servidor MCP por stdio, alternativa), `Browsia.exe --instalar-claude` (grava o config).
+- Modos do executável: `Browsia.exe` (janela), `Browsia.exe --mcp` (servidor MCP por stdio, alternativa), `Browsia.exe --instalar-claude` (grava o config; no Windows grava também no config do Claude Desktop da Microsoft Store, em `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude`).
 - O servidor também funciona sem o app, controlando um Chrome/Edge instalado (`node server/index.js`, variáveis `NAVEGADOR`, `PERFIL`, `PORTA`).
 
 ## Limitações conhecidas

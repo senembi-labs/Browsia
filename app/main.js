@@ -34,32 +34,56 @@ const modoMcp = process.argv.includes('--mcp');
 const modoInstalar = process.argv.includes('--instalar-claude');
 
 // ------------------------------------------------------------------ instalar no Claude Desktop
-function configClaude() {
-  const base = process.platform === 'win32' ? process.env.APPDATA : process.platform === 'darwin' ? path.join(app.getPath('home'), 'Library', 'Application Support') : path.join(app.getPath('home'), '.config');
-  return path.join(base, 'Claude', 'claude_desktop_config.json');
+// O Claude Desktop instalado pela Microsoft Store (MSIX) não lê %APPDATA%\Claude: o Windows
+// redireciona para %LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude. Grava nos dois.
+function configsClaude() {
+  const home = app.getPath('home');
+  if (process.platform === 'darwin') return [path.join(home, 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json')];
+  if (process.platform !== 'win32') return [path.join(home, '.config', 'Claude', 'claude_desktop_config.json')];
+  const lista = [path.join(process.env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'Claude', 'claude_desktop_config.json')];
+  const pacotes = path.join(process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local'), 'Packages');
+  try {
+    for (const nome of fs.readdirSync(pacotes)) {
+      if (/^Claude_/i.test(nome)) lista.push(path.join(pacotes, nome, 'LocalCache', 'Roaming', 'Claude', 'claude_desktop_config.json'));
+    }
+  } catch {}
+  return lista;
 }
 
-function instalarNoClaude() {
-  const arq = configClaude();
-  let cfg = {};
-  if (fs.existsSync(arq)) {
-    const txt = fs.readFileSync(arq, 'utf8');
-    cfg = txt.trim() ? JSON.parse(txt) : {};
-    fs.copyFileSync(arq, arq + '.antes-do-browsia.bak');
-  }
-  cfg.mcpServers = cfg.mcpServers || {};
+function entradaBrowsia() {
   // Empacotado: o próprio Browsia.exe roda o servidor como Node (ELECTRON_RUN_AS_NODE),
   // que tem stdio confiável no Windows. Em desenvolvimento: electron . --mcp
-  cfg.mcpServers.browsia = app.isPackaged
+  return app.isPackaged
     ? {
         command: process.execPath,
         args: [path.join(process.resourcesPath, 'app.asar', 'server', 'index.js')],
         env: { ELECTRON_RUN_AS_NODE: '1', BROWSIA_APP: '1' },
       }
     : { command: process.execPath, args: [app.getAppPath(), '--mcp'] };
+}
+
+function registrarEm(arq) {
+  let cfg = {};
+  if (fs.existsSync(arq)) {
+    const txt = fs.readFileSync(arq, 'utf8').replace(/^\uFEFF/, '');
+    cfg = txt.trim() ? JSON.parse(txt) : {}; // JSON inválido: erro, o arquivo não é tocado
+    fs.copyFileSync(arq, arq + '.antes-do-browsia.bak');
+  }
+  cfg.mcpServers = cfg.mcpServers || {};
+  cfg.mcpServers.browsia = entradaBrowsia();
   fs.mkdirSync(path.dirname(arq), { recursive: true });
   fs.writeFileSync(arq, JSON.stringify(cfg, null, 2));
-  return arq;
+}
+
+// Devolve os arquivos gravados (um por linha). Falha só se nenhum der certo.
+function instalarNoClaude() {
+  const ok = [];
+  const erros = [];
+  for (const arq of configsClaude()) {
+    try { registrarEm(arq); ok.push(arq); } catch (e) { erros.push(`${arq}: ${e.message || e}`); }
+  }
+  if (!ok.length) throw new Error(erros.join('\n'));
+  return [...ok, ...erros.map((e) => `ERRO ${e}`)].join('\n');
 }
 
 if (modoInstalar) {

@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const VERSAO = '0.4.0';
+const VERSAO = '0.5.1';
 const isWin = process.platform === 'win32';
 
 // ---------------------------------------------------------------- configuração
