@@ -7,7 +7,7 @@
 //   Browsia.exe --mcp           servidor MCP por stdio (abre a janela se precisar)
 //   Browsia.exe --instalar-claude   grava a entrada no claude_desktop_config.json
 
-import { app, BrowserWindow, WebContentsView, ipcMain, session, shell, Menu, dialog } from 'electron';
+import { app, BrowserWindow, WebContentsView, ipcMain, session, shell, Menu, dialog, Tray, nativeImage } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -120,6 +120,13 @@ function iniciarJanela() {
   }
 
   let win = null;
+  let bandeja = null;
+  let saindo = false; // true só em Sair/atualizar: fechar a janela apenas esconde na bandeja
+  app.on('before-quit', () => {
+    saindo = true;
+  });
+  const semBandeja = process.env.BROWSIA_SEM_BANDEJA === '1'; // testes
+  const iniciarOculto = process.argv.includes('--oculto') || process.env.BROWSIA_OCULTO === '1';
   let op = null; // opções (lidas depois que o userData está definido)
   let senhaPendente = null;
   const abas = []; // { id, view }
@@ -361,6 +368,7 @@ function iniciarJanela() {
 
   app.on('second-instance', (_e, argv) => {
     if (!win) return;
+    if (!win.isVisible()) win.show();
     if (win.isMinimized()) win.restore();
     win.focus();
     const url = argv.find((a) => /^https?:\/\//i.test(a));
@@ -377,19 +385,102 @@ function iniciarJanela() {
       title: 'Browsia',
       backgroundColor: '#141513',
       icon: path.join(aqui, 'icone.png'),
-      show: process.env.BROWSIA_OCULTO !== '1',
+      show: !iniciarOculto,
       webPreferences: { preload: path.join(aqui, 'preload.cjs'), contextIsolation: true, sandbox: false },
     });
     win.loadFile(path.join(aqui, 'ui.html'));
     win.on('resize', layout);
     win.webContents.on('before-input-event', (e, input) => atalhos(e, input));
+    win.on('close', (e) => {
+      if (saindo || semBandeja || !bandeja) return;
+      e.preventDefault(); // continua em segundo plano, com as abas e o MCP prontos
+      win.hide();
+      avisarBandeja();
+    });
     win.on('closed', () => {
       win = null;
     });
+    criarBandeja();
     iniciarAtualizador();
     const urlInicial = process.argv.slice(1).find((a) => /^https?:\/\//i.test(a));
     novaAba(urlInicial || INICIO);
   });
+
+  // ------------------------------------------------------------ bandeja (segundo plano)
+  const arqBandeja = () => path.join(app.getPath('userData'), 'bandeja.json');
+  const lerBandeja = () => {
+    try {
+      return JSON.parse(fs.readFileSync(arqBandeja(), 'utf8'));
+    } catch {
+      return {};
+    }
+  };
+  const gravarBandeja = (b) => fs.writeFileSync(arqBandeja(), JSON.stringify(b, null, 2));
+  const podeIniciarComSistema = () => app.isPackaged && process.platform === 'win32';
+
+  function iniciarComSistema(ligar) {
+    if (!podeIniciarComSistema()) return;
+    app.setLoginItemSettings({ openAtLogin: ligar, path: process.execPath, args: ['--oculto'] });
+  }
+  const iniciaComSistema = () => podeIniciarComSistema() && app.getLoginItemSettings({ path: process.execPath, args: ['--oculto'] }).openAtLogin;
+
+  function mostrarJanela() {
+    if (!win) return;
+    win.show();
+    if (win.isMinimized()) win.restore();
+    win.focus();
+  }
+
+  function menuBandeja() {
+    return Menu.buildFromTemplate([
+      { label: 'Abrir o Browsia', click: mostrarJanela },
+      { label: 'Nova aba', click: () => { mostrarJanela(); novaAba(INICIO); } },
+      { type: 'separator' },
+      {
+        label: 'Iniciar com o Windows (na bandeja)',
+        type: 'checkbox',
+        enabled: podeIniciarComSistema(),
+        checked: !!iniciaComSistema(),
+        click: (item) => {
+          iniciarComSistema(item.checked);
+          gravarBandeja({ ...lerBandeja(), iniciarComSistema: item.checked });
+        },
+      },
+      { type: 'separator' },
+      { label: 'Sair do Browsia', click: () => app.quit() },
+    ]);
+  }
+
+  function criarBandeja() {
+    if (semBandeja) return;
+    try {
+      const img = nativeImage.createFromPath(path.join(aqui, 'icone.png')).resize({ width: 16, height: 16 });
+      bandeja = new Tray(img);
+      bandeja.setToolTip('Browsia');
+      bandeja.setContextMenu(menuBandeja());
+      bandeja.on('click', mostrarJanela);
+      bandeja.on('double-click', mostrarJanela);
+      // Primeira vez: liga o início com o Windows (fica disponível para o Claude sem abrir à mão)
+      const b = lerBandeja();
+      if (b.iniciarComSistema === undefined && podeIniciarComSistema()) {
+        iniciarComSistema(true);
+        gravarBandeja({ ...b, iniciarComSistema: true });
+        bandeja.setContextMenu(menuBandeja());
+      }
+    } catch (e) {
+      console.error('[bandeja]', e?.message || e);
+      bandeja = null;
+    }
+  }
+
+  let avisou = false;
+  function avisarBandeja() {
+    if (avisou || !bandeja || process.platform !== 'win32') return;
+    avisou = true;
+    try {
+      bandeja.displayBalloon({ iconType: 'info', title: 'Browsia continua aberto', content: 'Está na bandeja, perto do relógio. Para fechar de vez: botão direito no ícone › Sair do Browsia.' });
+    } catch {}
+  }
 
   // ------------------------------------------------------------ atualização automática
   // Lê as releases públicas de senembi-labs/Browsia-releases (latest.yml), baixa em
@@ -408,9 +499,12 @@ function iniciarJanela() {
   }
   ipcMain.handle('versao', () => app.getVersion());
   ipcMain.handle('instalar-agora', () => {
+    saindo = true;
     autoUpdater.quitAndInstall(true, true);
     return true;
   });
 
-  app.on('window-all-closed', () => app.quit());
+  app.on('window-all-closed', () => {
+    if (saindo || semBandeja || !bandeja) app.quit();
+  });
 }
