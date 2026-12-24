@@ -89,3 +89,12 @@ const fecharSenha = (sim) => {
 };
 $('senha-sim').addEventListener('click', () => fecharSenha(true));
 $('senha-nao').addEventListener('click', () => fecharSenha(false));
+
+// ---- atualização
+b.aoAtualizacao((v) => {
+  document.body.classList.add('atualizar');
+  $('atualizar').title = `Browsia ${v} baixado. Clique para instalar agora, ou ele instala quando você fechar.`;
+  aviso(`Browsia ${v} baixado: instala ao fechar`);
+});
+$('atualizar').addEventListener('click', () => b.instalarAgora());
+b.versao().then((v) => ($('marca').title = `Browsia ${v}`));

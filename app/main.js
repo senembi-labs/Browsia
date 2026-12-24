@@ -12,6 +12,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as R from './recursos.js';
+import atualizadorPkg from 'electron-updater';
+
+const { autoUpdater } = atualizadorPkg;
 
 const aqui = path.dirname(fileURLToPath(import.meta.url));
 const PORTA = Number(process.env.BROWSIA_PORTA || 9333);
@@ -359,8 +362,30 @@ function iniciarJanela() {
     win.on('closed', () => {
       win = null;
     });
+    iniciarAtualizador();
     const urlInicial = process.argv.slice(1).find((a) => /^https?:\/\//i.test(a));
     novaAba(urlInicial || INICIO);
+  });
+
+  // ------------------------------------------------------------ atualização automática
+  // Lê as releases públicas de senembi-labs/Browsia-releases (latest.yml), baixa em
+  // segundo plano e instala ao fechar o Browsia.
+  function iniciarAtualizador() {
+    if (!app.isPackaged || process.env.BROWSIA_SEM_ATUALIZAR === '1') return;
+    autoUpdater.autoDownload = true;
+    autoUpdater.autoInstallOnAppQuit = true;
+    autoUpdater.on('update-downloaded', (info) => {
+      win?.webContents.send('atualizacao', info.version);
+    });
+    autoUpdater.on('error', (e) => console.error('[atualizador]', e?.message || e));
+    const verificar = () => autoUpdater.checkForUpdates().catch(() => {});
+    setTimeout(verificar, 5000);
+    setInterval(verificar, 6 * 3600 * 1000);
+  }
+  ipcMain.handle('versao', () => app.getVersion());
+  ipcMain.handle('instalar-agora', () => {
+    autoUpdater.quitAndInstall(true, true);
+    return true;
   });
 
   app.on('window-all-closed', () => app.quit());

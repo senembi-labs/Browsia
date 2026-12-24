@@ -68,6 +68,12 @@ O Browsia **não resolve nem contorna** reCAPTCHA, hCaptcha, Cloudflare e afins.
 
 Detecta: iframes visíveis de reCAPTCHA (ignora o invisível), hCaptcha, Cloudflare Turnstile, Arkose/FunCaptcha, DataDome; a página "tráfego incomum" do Google (`/sorry/`); e a página "Just a moment..." da Cloudflare.
 
+## Atualização automática
+
+O Browsia instalado confere as releases públicas de [senembi-labs/Browsia-releases](https://github.com/senembi-labs/Browsia-releases) 5 s depois de abrir e a cada 6 h (electron-updater, `latest.yml`). A versão nova baixa em segundo plano; aparece o botão **⟳ Atualizar** na barra (instala e reabre na hora), e se você não clicar ela instala quando fechar o Browsia.
+
+Publicação: o workflow cria a release no próprio Browsia e, se o secret `RELEASES_TOKEN` existir (token com escrita só no Browsia-releases), também no Browsia-releases. Sem o secret, a cópia para o Browsia-releases é feita à mão (o Claude faz pela API).
+
 ## Como funciona por dentro
 
 - `app/main.js`: Electron. Cada aba é um `WebContentsView` com a partição `persist:browsia`; a janela liga a porta de depuração em `127.0.0.1:9333`. User agent de Chrome comum (sem "Electron").
@@ -80,7 +86,6 @@ Detecta: iframes visíveis de reCAPTCHA (ignora o invisível), hCaptcha, Cloudfl
 
 - O Google às vezes recusa login em navegadores embutidos ("este navegador pode não ser seguro"). O Browsia usa user agent de Chrome para evitar isso, mas não dá para garantir. Se acontecer, o servidor ainda pode controlar o Chrome do PC (modo sem app).
 - Diálogos `alert/confirm` são fechados automaticamente enquanto o Claude está conectado.
-- Sem atualização automática ainda.
 
 ## Desenvolvimento
 

@@ -1,6 +1,6 @@
 {
   "name": "browsia",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Browsia: navegador com Chromium próprio que o Claude controla via MCP, com envio de arquivos",
   "main": "app/main.js",
   "scripts": {
@@ -15,6 +15,7 @@
   "dependencies": {
     "@ghostery/adblocker-electron": "^2.20.3",
     "@modelcontextprotocol/sdk": "^1.32.3",
+    "electron-updater": "^6.8.11",
     "playwright-core": "^1.66.1",
     "zod": "^4.6.7"
   },
@@ -66,6 +67,14 @@
       ],
       "icon": "build/icon.png",
       "category": "Network"
-    }
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "senembi-labs",
+        "repo": "Browsia-releases",
+        "releaseType": "release"
+      }
+    ]
   }
 }
