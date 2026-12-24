@@ -15,10 +15,20 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'browsia-'));
 fs.writeFileSync(path.join(tmp, 'a.txt'), 'oi\n');
 fs.writeFileSync(path.join(tmp, 'grande.bin'), Buffer.alloc(300000, 7));
 const html = fs.readFileSync(path.join(aqui, 'pagina.html'));
+fs.writeFileSync(path.join(tmp, 'filtros.txt'), '/anuncio.js\n');
 
 const srv = http.createServer((req, res) => {
   if (req.url === '/') return res.end(html);
   if (req.url === '/a.txt') return res.end('oi\n');
+  if (req.url === '/recursos')
+    return res.end(`<html><head><title>sem-js</title><link rel=stylesheet href="/estilo.css"><script>document.title='js-ok'</script><script src="/anuncio.js"></script></head>
+<body><h1 id=t>Oi</h1><img id=im src="/img.png"><button id=pop onclick="window.open('/a.txt')">abrir</button></body></html>`);
+  if (req.url === '/estilo.css') { res.setHeader('content-type', 'text/css'); return res.end('#t{color:rgb(255, 0, 0)}'); }
+  if (req.url === '/anuncio.js') { res.setHeader('content-type', 'text/javascript'); return res.end('window.anuncio = 1'); }
+  if (req.url === '/img.png') { res.setHeader('content-type', 'image/png'); return res.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')); }
+  if (req.url === '/login')
+    return res.end('<title>login</title><form onsubmit="event.preventDefault();location.href=\'/a.txt\'"><input id=u name=email type=email autocomplete=username><input id=p type=password><button id=entrar>Entrar</button></form>');
+  if (req.url === '/cookie') { res.setHeader('set-cookie', 'sessao=abc; Path=/'); return res.end('<title>cookie</title>ok'); }
   if (req.url === '/captcha-teste') return res.end('<button>Nao sou um robo</button>');
   if (req.url === '/com-captcha') return res.end('<h1>Login</h1><iframe id=cap src="/captcha-teste" style="width:300px;height:80px;position:absolute;left:10px;top:100px"></iframe>');
   if (req.url === '/dl') {
@@ -59,6 +69,7 @@ const t = new StdioClientTransport({
     BROWSIA_DOWNLOADS: path.join(tmp, 'dl'),
     BROWSIA_SEM_SANDBOX: '1',
     BROWSIA_VERIF_TESTE: 'captcha-teste',
+    BROWSIA_FILTROS_TESTE: path.join(tmp, 'filtros.txt'),
   },
 });
 const c = new Client({ name: 'teste', version: '1' });
@@ -112,6 +123,48 @@ confere(cx.isError, 'clique sobre a verificação recusado');
 await call('executar_js', { codigo: "setTimeout(() => document.getElementById('cap').remove(), 3000); return 1" });
 const av = await call('aguardar_verificacao', { segundos: 20 });
 confere(/resolvida/.test(av.txt), 'aguardar_verificacao volta quando some');
+if (modoApp) {
+  const { chromium } = await import('playwright-core');
+  const js = (codigo) => call('executar_js', { codigo }).then((r) => r.txt);
+  // AdBlock (lista de teste bloqueia /anuncio.js), JS, CSS, imagens, pop-ups
+  await call('navegar', { url: base + '/recursos' });
+  confere((await js('return String(window.anuncio)')) === 'undefined', 'AdBlock bloqueia o script da lista');
+  confere((await js("return getComputedStyle(t).color + '|' + document.title + '|' + (im.naturalWidth > 0)")) === 'rgb(255, 0, 0)|js-ok|true', 'JS, CSS e imagens permitidos por padrão');
+  await call('opcoes', { adblock: false });
+  await call('esperar', { segundos: 1 });
+  confere((await js('return String(window.anuncio)')) === '1', 'AdBlock desligado libera o script');
+  await call('opcoes', { js: false, css: false, imagens: false });
+  await call('esperar', { segundos: 1 });
+  confere((await js("return getComputedStyle(t).color + '|' + document.title + '|' + (im.naturalWidth > 0)")) === 'rgb(0, 0, 0)|sem-js|false', 'JS, CSS e imagens bloqueados');
+  await call('opcoes', { js: true, css: true, imagens: true, popups: false, adblock: true });
+  await call('esperar', { segundos: 1 });
+  await call('clicar', { seletor: '#pop' });
+  const abasPop = await call('abas', { acao: 'listar' });
+  confere(!/a\.txt/.test(abasPop.txt.split('\n').slice(2).join('\n')) && abasPop.txt.trim().split('\n').length === 3, 'pop-up bloqueado');
+  await call('opcoes', { popups: true });
+  // senha: oferecer salvar, salvar pela barra, preencher de novo
+  await call('navegar', { url: base + '/login' });
+  await call('digitar', { seletor: '#u', valor: 'felipe@exemplo.com' });
+  await call('digitar', { seletor: '#p', valor: 'segredo123' });
+  const lpSenha = await call('ler_pagina', { modo: 'elementos' });
+  confere(!/segredo123/.test(lpSenha.txt) && /\[preenchido\]/.test(lpSenha.txt), 'ler_pagina não mostra a senha');
+  await call('clicar', { seletor: '#entrar' });
+  await call('esperar', { segundos: 1 });
+  const b2 = await chromium.connectOverCDP(`http://127.0.0.1:${process.env.PORTA || 9444}`);
+  const ui = b2.contexts()[0].pages().find((p) => p.url().endsWith('/ui.html'));
+  confere(await ui.evaluate(() => document.body.classList.contains('senha')), 'barra oferece salvar a senha');
+  await ui.click('#senha-sim');
+  await call('navegar', { url: base + '/login' });
+  await call('esperar', { segundos: 1.5 });
+  confere((await js("return u.value + '|' + p.value")) === 'felipe@exemplo.com|segredo123', 'senha salva é preenchida');
+  // cookie de sessão sobrevive a fechar e abrir
+  await call('navegar', { url: base + '/cookie' });
+  await b2.close();
+  await call('fechar_navegador');
+  await new Promise((r) => setTimeout(r, 3000));
+  await call('navegar', { url: base + '/a.txt' });
+  confere(/sessao=abc/.test(await js('return document.cookie')), 'cookie de sessão mantido depois de reabrir');
+}
 await call('fechar_navegador');
 await c.close();
 srv.close();

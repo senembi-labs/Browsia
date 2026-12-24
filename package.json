@@ -1,6 +1,6 @@
 {
   "name": "browsia",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Browsia: navegador com Chromium próprio que o Claude controla via MCP, com envio de arquivos",
   "main": "app/main.js",
   "scripts": {
@@ -13,6 +13,7 @@
   },
   "license": "UNLICENSED",
   "dependencies": {
+    "@ghostery/adblocker-electron": "^2.20.3",
     "@modelcontextprotocol/sdk": "^1.32.3",
     "playwright-core": "^1.66.1",
     "zod": "^4.6.7"

@@ -30,6 +30,12 @@ A entrada gravada no config é:
 
 - Abas (`Ctrl+T` nova, `Ctrl+W` fecha, `Ctrl+Tab` troca, botão do meio fecha), barra de endereço (`Ctrl+L`; texto sem ponto vira pesquisa no Google), voltar/avançar (`Alt+←/→`), recarregar (`F5`), DevTools (`F12`).
 - **⬇** abre a pasta de downloads (`Downloads\Browsia`). **✦** registra no Claude Desktop.
+- Botões de opção (verde = ligado/permitido, riscado = desligado/bloqueado; ficam salvos):
+  - **AdBlock**: bloqueador de anúncios e rastreadores ([@ghostery/adblocker-electron](https://github.com/ghostery/adblocker), MPL-2.0, listas EasyList/EasyPrivacy e afins, com cache no perfil). Precisa de internet na primeira vez para baixar as listas.
+  - **JS**, **CSS**, **Img**: permitem ou bloqueiam JavaScript, folhas de estilo externas e imagens em todas as abas (a aba atual recarrega). O HTML em si não dá para desligar, porque ele é a própria página.
+  - **Pop-up**: ligado, janelas novas abrem em aba nova; desligado, são bloqueadas (aparece um aviso).
+- Senhas: depois de um login, a barra pergunta "Salvar a senha?". Na próxima visita ao mesmo site (mesma origem), usuário e senha são preenchidos. Ficam em `senhas.json` no perfil, cada senha criptografada pelo Windows (DPAPI, via `safeStorage`). O `ler_pagina` nunca mostra o conteúdo de campos de senha.
+- Sessões: cookies e armazenamento ficam no perfil; cookies "de sessão" (que o navegador apagaria ao fechar) são mantidos por 30 dias, para os logins continuarem ativos.
 
 ## Ferramentas MCP
 
@@ -46,6 +52,7 @@ A entrada gravada no config é:
 | `esperar` | Espera um texto aparecer ou N segundos |
 | `executar_js` | JavaScript na aba |
 | `downloads` | Últimos downloads |
+| `opcoes` | Lê ou muda AdBlock, JS, CSS, imagens e pop-ups |
 | `aguardar_verificacao` | Espera você resolver uma verificação anti-robô na janela |
 | `status`, `fechar_navegador` | Diagnóstico e fechar a janela |
 

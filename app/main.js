@@ -11,6 +11,7 @@ import { app, BrowserWindow, WebContentsView, ipcMain, session, shell, Menu, dia
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import * as R from './recursos.js';
 
 const aqui = path.dirname(fileURLToPath(import.meta.url));
 const PORTA = Number(process.env.BROWSIA_PORTA || 9333);
@@ -92,6 +93,8 @@ function iniciarJanela() {
   }
 
   let win = null;
+  let op = null; // opções (lidas depois que o userData está definido)
+  let senhaPendente = null;
   const abas = []; // { id, view }
   let ativa = null;
   let proximoId = 1;
@@ -137,31 +140,31 @@ function iniciarJanela() {
     const aba = { id: proximoId++, view, alvo: null };
     abas.push(aba);
     const wc = view.webContents;
-    // id do alvo CDP desta aba: é como o servidor MCP acha a aba certa
-    try {
-      wc.debugger.attach('1.3');
-      wc.debugger
-        .sendCommand('Target.getTargetInfo')
-        .then((r) => {
-          aba.alvo = r.targetInfo.targetId;
-          avisarUi();
-        })
-        .catch(() => {})
-        .finally(() => {
-          try {
-            wc.debugger.detach();
-          } catch {}
-        });
-    } catch {}
+    // CDP do próprio webContents: id do alvo (é como o servidor MCP acha a aba) e
+    // opções de JS/CSS/imagens aplicadas antes da primeira navegação.
+    const pronto = R.prepararDebugger(wc, (alvo) => {
+      aba.alvo = alvo;
+      avisarUi();
+    }).then(async () => {
+      // antes da 1ª navegação o renderer ainda não existe e o CDP não responde a
+      // Emulation/Fetch: com alguma opção desligada, abre about:blank e aplica antes.
+      if (R.opcoesPadrao(op)) return;
+      await wc.loadURL('about:blank').catch(() => {});
+      await R.aplicarNaAba(wc, op);
+    });
     wc.setUserAgent(UA);
     wc.setWindowOpenHandler(({ url: u }) => {
+      if (!op.popups) {
+        win?.webContents.send('aviso', `Pop-up bloqueado: ${u.slice(0, 60)}`);
+        return { action: 'deny' };
+      }
       novaAba(u);
       return { action: 'deny' };
     });
     for (const ev of ['page-title-updated', 'did-navigate', 'did-navigate-in-page', 'did-start-loading', 'did-stop-loading']) wc.on(ev, avisarUi);
     wc.on('before-input-event', (e, input) => atalhos(e, input));
     if (ativar) trocarAba(aba.id);
-    wc.loadURL(normalizarUrl(url)).catch(() => {});
+    pronto.finally(() => wc.loadURL(normalizarUrl(url)).catch(() => {}));
     avisarUi();
     return aba.id;
   }
@@ -221,6 +224,41 @@ function iniciarJanela() {
   ipcMain.handle('voltar', () => ativa?.view.webContents.navigationHistory.goBack());
   ipcMain.handle('avancar', () => ativa?.view.webContents.navigationHistory.goForward());
   ipcMain.handle('recarregar', () => (ativa?.view.webContents.isLoading() ? ativa.view.webContents.stop() : ativa?.view.webContents.reload()));
+  // ------------------------------------------------------------ opções
+  ipcMain.handle('opcoes', () => ({ ...op, erroAdblock: R.erroAdblock() }));
+  ipcMain.handle('opcao', async (_e, nome, valor) => {
+    if (!(nome in op)) throw new Error(`Opção desconhecida: ${nome}`);
+    op[nome] = !!valor;
+    R.gravarOpcoes(op);
+    let erro = '';
+    if (nome === 'adblock') {
+      const r = await R.aplicarAdblock(session.fromPartition(PARTICAO), op.adblock);
+      if (!r.ok) erro = r.erro;
+    } else if (nome !== 'popups') {
+      await Promise.all(abas.map((a) => R.aplicarNaAba(a.view.webContents, op)));
+    }
+    if (nome !== 'popups') ativa?.view.webContents.reload();
+    win?.webContents.send('opcoes', { ...op, erroAdblock: erro });
+    return { ...op, erroAdblock: erro };
+  });
+
+  // ------------------------------------------------------------ senhas
+  ipcMain.on('senha-candidata', (e, d) => {
+    if (!d?.senha || !d.origem || e.senderFrame?.origin !== d.origem) return;
+    if (R.senhaJaSalva(d.origem, d.usuario, d.senha)) return;
+    senhaPendente = d;
+    win?.webContents.send('pedir-salvar-senha', { origem: d.origem, usuario: d.usuario });
+  });
+  ipcMain.handle('senha-salvar', (_e, sim) => {
+    if (sim && senhaPendente) R.salvarSenha(senhaPendente.origem, senhaPendente.usuario, senhaPendente.senha);
+    senhaPendente = null;
+    return true;
+  });
+  // só entrega a senha para uma página da mesma origem
+  ipcMain.handle('senha-para', (e, origem) => (e.senderFrame?.origin === origem ? R.senhaPara(origem) : null));
+  ipcMain.handle('senhas', () => R.listarSenhas());
+  ipcMain.handle('senha-apagar', (_e, origem) => R.apagarSenha(origem));
+
   ipcMain.handle('verificacao', (_e, ativo, texto) => {
     if (!win || win.isDestroyed()) return false;
     win.flashFrame(!!ativo);
@@ -261,6 +299,20 @@ function iniciarJanela() {
   function prepararSessao() {
     const s = session.fromPartition(PARTICAO);
     s.setUserAgent(UA);
+    s.registerPreloadScript({ type: 'frame', filePath: path.join(aqui, 'preload-aba.cjs') });
+    if (op.adblock)
+      R.aplicarAdblock(s, true).then((r) => {
+        if (!r.ok) win?.webContents.send('aviso', 'Bloqueador de anúncios sem listas (sem internet?)');
+      });
+    let cookiesSalvos = false;
+    app.on('before-quit', (ev) => {
+      if (cookiesSalvos) return;
+      ev.preventDefault();
+      cookiesSalvos = true;
+      R.manterCookiesDeSessao(s)
+        .catch(() => {})
+        .finally(() => app.quit());
+    });
     s.on('will-download', (_e, item) => {
       fs.mkdirSync(pastaDownloads, { recursive: true });
       const nome = item.getFilename();
@@ -290,12 +342,13 @@ function iniciarJanela() {
 
   app.whenReady().then(() => {
     Menu.setApplicationMenu(null);
+    op = R.lerOpcoes();
     prepararSessao();
     win = new BrowserWindow({
       width: Number(process.env.BROWSIA_LARGURA || 1366),
       height: Number(process.env.BROWSIA_ALTURA || 900),
       title: 'Browsia',
-      backgroundColor: '#15181c',
+      backgroundColor: '#141513',
       icon: path.join(aqui, 'icone.png'),
       show: process.env.BROWSIA_OCULTO !== '1',
       webPreferences: { preload: path.join(aqui, 'preload.cjs'), contextIsolation: true, sandbox: false },
